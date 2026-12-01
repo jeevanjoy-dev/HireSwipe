@@ -1,597 +1,687 @@
-
-from pathlib import Path
 import re
+from pathlib import Path
 from functools import lru_cache
 
-from docx import Document
+import numpy as np
 from pypdf import PdfReader
+from docx import Document
 
-SUPPORTED_FORMATS = {".pdf", ".docx"}
+from app.services.embedding_service import get_sentence_model
 
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
-# Minimum semantic similarity required for automatic classification.
-SECTION_SIMILARITY_THRESHOLD = 0.38
-
-# ==================================================
-# 1. RESUME HEADING DICTIONARY
-# ==================================================
+# =========================================
+# SECTION DEFINITIONS
+# =========================================
 
 SECTION_HEADINGS = {
     "summary": [
         "summary",
-        "profile summary",
         "professional summary",
-        "career summary",
-        "executive summary",
-        "about me",
         "profile",
         "professional profile",
-        "career objective",
+        "career summary",
         "objective",
-        "personal statement",
+        "career objective",
+        "about me",
     ],
-
     "skills": [
         "skills",
         "technical skills",
         "core skills",
         "key skills",
-        "core competencies",
-        "technical expertise",
-        "technology stack",
-        "tools and technologies",
-        "areas of expertise",
-        "programming languages",
-        "it skills",
-        "software skills",
-        "computer skills",
-        "professional skills",
+        "technical competencies",
         "competencies",
+        "skill set",
+        "technology stack",
+        "technologies",
     ],
-
     "experience": [
         "experience",
         "work experience",
         "professional experience",
         "employment history",
-        "career history",
         "work history",
-        "professional background",
-        "industry experience",
-        "career experience",
-        "professional journey",
-        "work profile",
-        "internship experience",
-        "internships",
-        "employment",
+        "career history",
+        "professional history",
     ],
-
     "projects": [
         "projects",
         "personal projects",
         "academic projects",
         "technical projects",
-        "key projects",
-        "selected projects",
         "project experience",
-        "development projects",
-        "project portfolio",
-        "portfolio",
-        "academic work",
-        "software projects",
-        "major projects",
-        "mini projects",
+        "selected projects",
     ],
-
     "education": [
         "education",
         "educational background",
         "academic background",
         "academic qualifications",
-        "academic history",
         "qualifications",
-        "educational qualifications",
-        "academic details",
-        "academic profile",
     ],
-
     "certifications": [
         "certifications",
         "certificates",
         "professional certifications",
-        "courses",
-        "training",
         "licenses",
-        "certifications and courses",
-        "courses and certifications",
-        "professional training",
+        "licenses and certifications",
     ],
-
     "achievements": [
         "achievements",
-        "awards",
         "accomplishments",
+        "awards",
         "honors",
-        "honours",
         "recognition",
-        "awards and achievements",
-        "key achievements",
     ],
-
     "publications": [
         "publications",
-        "research",
         "research publications",
         "papers",
         "research papers",
-        "published work",
     ],
-
     "languages": [
         "languages",
-        "language skills",
         "language proficiency",
-        "known languages",
     ],
-
-    "contact": [
-        "contact",
-        "contact information",
-        "personal information",
-        "personal details",
-        "contact details",
-    ],
-
     "interests": [
         "interests",
         "hobbies",
-        "personal interests",
-        "areas of interest",
-        "extracurricular activities",
-        "extra curricular activities",
-        "activities",
-        "volunteer experience",
-        "volunteering",
+        "hobbies and interests",
     ],
-
     "references": [
         "references",
         "professional references",
-        "referees",
     ],
 }
 
-# ==================================================
-# 2. SEMANTIC CLASSIFICATION DESCRIPTIONS
-# ==================================================
+
+# =========================================
+# SEMANTIC FALLBACK DESCRIPTIONS
+# =========================================
 
 SECTION_DESCRIPTIONS = {
     "summary": (
-        "A short professional introduction, career objective, "
-        "personal profile, career summary or description of "
-        "the candidate's professional background."
+        "A professional introduction, career summary, "
+        "profile, objective or overview of the candidate."
     ),
-
     "skills": (
         "A list of technical skills, programming languages, "
-        "frameworks, software tools, technologies, databases "
-        "and professional competencies."
+        "software tools, technologies, frameworks, databases "
+        "and technical competencies."
     ),
-
     "experience": (
         "Employment history, professional work experience, "
-        "internships, job responsibilities, previous roles, "
-        "employers and work achievements."
+        "job responsibilities, work duties and achievements "
+        "in professional roles."
     ),
-
     "projects": (
-        "Personal, academic or technical projects, software "
-        "applications, project descriptions, technologies "
-        "used, development work and project contributions."
+        "Technical projects, software projects, academic "
+        "projects, personal projects, implementation details, "
+        "project descriptions and technologies used."
     ),
-
     "education": (
-        "Educational qualifications, degrees, universities, "
-        "colleges, academic records and graduation details."
+        "Academic qualifications, degrees, universities, "
+        "colleges, educational history and academic details."
     ),
-
     "certifications": (
-        "Professional certifications, completed courses, "
-        "training programs, licenses and credentials."
+        "Professional certifications, certificates, "
+        "licenses and certification details."
     ),
-
     "achievements": (
-        "Awards, honors, accomplishments, competitions, "
-        "recognition and professional achievements."
+        "Awards, professional accomplishments, honors, "
+        "recognition and achievements."
     ),
-
     "publications": (
-        "Research papers, publications, academic papers "
-        "and published research work."
+        "Research papers, publications, published work "
+        "and academic research."
     ),
-
     "languages": (
-        "Languages spoken, written languages and language "
-        "proficiency levels."
+        "Languages spoken, written languages and "
+        "language proficiency."
     ),
-
     "interests": (
-        "Personal interests, hobbies, volunteering and "
-        "extracurricular activities."
+        "Personal interests, hobbies and activities."
     ),
 }
 
-# ==================================================
-# 3. TEXT CLEANING
-# ==================================================
+# Contact and reference content should not be classified
+# through the semantic fallback.
+EXCLUDED_SECTIONS = {
+    "contact",
+    "references",
+}
 
-def clean_text(text: str) -> str:
-    """Normalize extracted resume text."""
 
-    text = text.replace("\x00", " ")
+# =========================================
+# TEXT CLEANING
+# =========================================
 
-    text = re.sub(r"[ \t]+", " ", text)
+def _clean_text(text):
+    if not isinstance(text, str):
+        return ""
 
-    text = re.sub(r"\n{3,}", "\n\n", text)
+    text = text.replace("\x00", "")
+    text = text.replace("\u00a0", " ")
+    text = text.replace("\u200b", "")
+
+    text = re.sub(
+        r"[ \t]+",
+        " ",
+        text,
+    )
+
+    text = re.sub(
+        r"\n{3,}",
+        "\n\n",
+        text,
+    )
 
     return text.strip()
 
-# ==================================================
-# 4. EXTRACT COMPLETE RESUME TEXT
-# ==================================================
 
-def extract_resume_text(file_path: str | Path) -> str:
-    """
-    Extract text from PDF or DOCX resumes.
+def _normalize_heading(text):
+    if not isinstance(text, str):
+        return ""
 
-    Supports:
-        - PDF
-        - DOCX
-        - DOCX tables
-    """
+    text = text.lower().strip()
 
-    path = Path(file_path)
-
-    if not path.exists() or not path.is_file():
-        raise FileNotFoundError(
-            f"Resume file not found: {path}"
-        )
-
-    extension = path.suffix.lower()
-
-    if extension not in SUPPORTED_FORMATS:
-        raise ValueError(
-            "Unsupported resume format. "
-            "Only PDF and DOCX are supported."
-        )
-
-    if extension == ".pdf":
-
-        reader = PdfReader(str(path))
-
-        extracted_text = "\n".join(
-            page.extract_text() or ""
-            for page in reader.pages
-        )
-
-    else:
-
-        document = Document(str(path))
-
-        extracted_text = "\n".join(
-            paragraph.text
-            for paragraph in document.paragraphs
-        )
-
-        # Extract DOCX table content.
-        for table in document.tables:
-
-            for row in table.rows:
-
-                extracted_text += "\n" + " ".join(
-                    cell.text for cell in row.cells
-                )
-
-    cleaned_text = clean_text(extracted_text)
-
-    if not cleaned_text:
-        raise ValueError(
-            "No readable text found in the resume. "
-            "The PDF may be scanned or image-based."
-        )
-
-    return cleaned_text
-
-# ==================================================
-# 5. HEADING NORMALIZATION
-# ==================================================
-
-def _normalize_heading(line: str) -> str:
-    """
-    Normalize a possible section heading.
-
-    Examples:
-        TECHNICAL SKILLS: -> technical skills
-        1. Work Experience -> work experience
-        PROJECTS -------- -> projects
-    """
-
-    line = line.strip().lower()
-
-    line = re.sub(
-        r"^[\s#*\-]*\d*[\s.)\-]*",
-        "",
-        line,
+    text = re.sub(
+        r"[\u2010-\u2015]",
+        "-",
+        text,
     )
 
-    line = re.sub(
-        r"[:\-–—\s]+$",
+    text = re.sub(
+        r"[^a-z0-9\s&/+.-]",
         "",
-        line,
+        text,
     )
 
-    line = re.sub(
+    text = re.sub(
         r"\s+",
         " ",
-        line,
+        text,
     )
 
-    return line.strip()
+    return text.strip(
+        " :.-"
+    )
 
-# ==================================================
-# 6. BUILD HEADING LOOKUP
-# ==================================================
+
+# =========================================
+# HEADING LOOKUP
+# =========================================
 
 def _build_heading_lookup():
-    """Create a normalized heading-to-section mapping."""
-
     lookup = {}
 
     for section, headings in SECTION_HEADINGS.items():
 
         for heading in headings:
 
-            normalized = _normalize_heading(heading)
+            normalized = _normalize_heading(
+                heading
+            )
 
             lookup[normalized] = section
 
     return lookup
 
+
 HEADING_LOOKUP = _build_heading_lookup()
 
-# ==================================================
-# 7. IDENTIFY SECTION FROM HEADING
-# ==================================================
 
-def _identify_section(line: str):
+def _identify_heading(line):
     """
-    Identify a known section heading.
-
-    Also supports headings with inline content,
-    such as 'Skills: Python, FastAPI, SQL'.
+    Identify whether a line represents a resume section heading.
     """
 
-    normalized = _normalize_heading(line)
-
-    if normalized in HEADING_LOOKUP:
-        return HEADING_LOOKUP[normalized], ""
-
-    # Handle inline heading content.
-    # Example: Skills: Python, FastAPI
-
-    for heading, section in HEADING_LOOKUP.items():
-
-        pattern = (
-            r"^\s*"
-            + re.escape(heading)
-            + r"\s*[:\-–—]\s*(.+)$"
-        )
-
-        match = re.match(
-            pattern,
-            line.strip(),
-            re.IGNORECASE,
-        )
-
-        if match:
-            return section, match.group(1).strip()
-
-    return None, None
-
-# ==================================================
-# 8. SENTENCE TRANSFORMER MODEL
-# ==================================================
-
-@lru_cache(maxsize=1)
-def get_section_model():
-    """
-    Load the sentence transformer model once.
-
-    Uses the same model as the resume matcher.
-    """
-
-    from sentence_transformers import SentenceTransformer
-
-    return SentenceTransformer(MODEL_NAME)
-
-@lru_cache(maxsize=1)
-def get_section_embeddings():
-    """Generate reference embeddings for section categories."""
-
-    model = get_section_model()
-
-    sections = list(SECTION_DESCRIPTIONS.keys())
-
-    descriptions = [
-        SECTION_DESCRIPTIONS[section]
-        for section in sections
-    ]
-
-    embeddings = model.encode(
-        descriptions,
-        normalize_embeddings=True,
-        convert_to_numpy=True,
+    normalized = _normalize_heading(
+        line
     )
 
-    return sections, embeddings
+    if not normalized:
+        return None
 
-# ==================================================
-# 9. SEMANTIC SECTION CLASSIFICATION
-# ==================================================
+    if normalized in HEADING_LOOKUP:
+        return HEADING_LOOKUP[normalized]
 
-def _classify_content(text: str):
+    return None
+
+
+# =========================================
+# FILE TEXT EXTRACTION
+# =========================================
+
+def extract_resume_text(file_path):
     """
-    Classify an unassigned text block using semantic similarity.
+    Extract raw text from PDF or DOCX files.
 
-    Returns:
-        (section, similarity)
+    Supported:
+        PDF
+        DOCX
 
-    Returns (None, score) when confidence is insufficient.
-    """
-
-    if not text or len(text.strip()) < 30:
-        return None, 0.0
-
-    model = get_section_model()
-
-    sections, reference_embeddings = get_section_embeddings()
-
-    content_embedding = model.encode(
-        [text],
-        normalize_embeddings=True,
-        convert_to_numpy=True,
-    )[0]
-
-    similarities = reference_embeddings @ content_embedding
-
-    best_index = int(similarities.argmax())
-
-    best_score = float(similarities[best_index])
-
-    if best_score < SECTION_SIMILARITY_THRESHOLD:
-        return None, best_score
-
-    return sections[best_index], best_score
-
-# ==================================================
-# 10. SPLIT RESUME INTO CONTENT BLOCKS
-# ==================================================
-
-def _split_into_blocks(text: str):
-    """
-    Split extracted resume text into paragraphs or blocks.
-
-    Keeps related lines together for semantic classification.
+    Scanned PDFs requiring OCR are not supported here.
     """
 
-    blocks = re.split(r"\n\s*\n", text)
+    file_path = Path(file_path)
 
-    return [
-        block.strip()
-        for block in blocks
-        if block.strip()
-    ]
+    if not file_path.exists():
+        raise FileNotFoundError(
+            f"Resume file not found: {file_path}"
+        )
 
-# ==================================================
-# 11. EXTRACT STRUCTURED RESUME SECTIONS
-# ==================================================
+    extension = file_path.suffix.lower()
 
-def extract_resume_sections(
-    file_path: str | Path,
-) -> dict:
+    if extension == ".pdf":
+
+        reader = PdfReader(
+            str(file_path)
+        )
+
+        pages = []
+
+        for page in reader.pages:
+
+            page_text = page.extract_text()
+
+            if page_text:
+                pages.append(
+                    page_text
+                )
+
+        text = "\n\n".join(
+            pages
+        )
+
+    elif extension == ".docx":
+
+        document = Document(
+            str(file_path)
+        )
+
+        parts = []
+
+        # Paragraphs.
+        for paragraph in document.paragraphs:
+
+            paragraph_text = paragraph.text.strip()
+
+            if paragraph_text:
+                parts.append(
+                    paragraph_text
+                )
+
+        # Tables.
+        for table in document.tables:
+
+            for row in table.rows:
+
+                cells = []
+
+                for cell in row.cells:
+
+                    cell_text = cell.text.strip()
+
+                    if cell_text:
+                        cells.append(
+                            cell_text
+                        )
+
+                if cells:
+
+                    parts.append(
+                        " | ".join(cells)
+                    )
+
+        text = "\n\n".join(
+            parts
+        )
+
+    else:
+
+        raise ValueError(
+            "Unsupported resume format. "
+            "Only PDF and DOCX are supported."
+        )
+
+    text = _clean_text(
+        text
+    )
+
+    if not text:
+        raise ValueError(
+            "No text could be extracted from the resume."
+        )
+
+    return text
+
+
+# =========================================
+# HEADING-BASED SECTION PARSING
+# =========================================
+
+def _parse_heading_sections(text):
     """
-    Extract and classify resume sections.
+    Parse sections using recognizable section headings.
 
-    Recognized sections include:
-        skills
-        experience
-        projects
-        education
-        summary
-        certifications
-        achievements
-        publications
-        languages
-        interests
-
-    Unknown content is not automatically discarded.
+    Unclassified content is preserved separately so it can
+    later be classified by semantic fallback.
     """
-
-    resume_text = extract_resume_text(file_path)
 
     sections = {
         section: []
         for section in SECTION_HEADINGS
     }
 
-    current_section = None
-
     unclassified_blocks = []
 
-    # --------------------------------------------------
-    # First pass: heading-based extraction
-    # --------------------------------------------------
+    current_section = None
 
-    for line in resume_text.splitlines():
+    lines = text.splitlines()
 
-        line = line.strip()
+    for line in lines:
 
-        if not line:
+        cleaned_line = line.strip()
+
+        if not cleaned_line:
             continue
 
-        detected_section, inline_content = _identify_section(line)
+        heading = _identify_heading(
+            cleaned_line
+        )
 
-        if detected_section:
+        if heading:
 
-            current_section = detected_section
-
-            if inline_content:
-                sections[current_section].append(
-                    inline_content
-                )
+            current_section = heading
 
             continue
 
         if current_section:
 
-            sections[current_section].append(line)
+            sections[current_section].append(
+                cleaned_line
+            )
 
         else:
 
-            unclassified_blocks.append(line)
+            unclassified_blocks.append(
+                cleaned_line
+            )
 
-    # --------------------------------------------------
-    # Second pass: contextual classification
-    # --------------------------------------------------
-
-    # Combine unclassified lines into blocks.
-    # This is useful for resumes without standard headings.
-
-    if unclassified_blocks:
-
-        combined_text = "\n".join(unclassified_blocks)
-
-        blocks = _split_into_blocks(combined_text)
-
-        for block in blocks:
-
-            detected_section, score = _classify_content(block)
-
-            if detected_section:
-
-                sections[detected_section].append(block)
-
-    # --------------------------------------------------
-    # Build final structured response
-    # --------------------------------------------------
-
-    structured_sections = {}
+    # Convert section line lists into strings.
+    section_text = {}
 
     for section, content in sections.items():
 
-        structured_sections[section] = "\n".join(
+        section_text[section] = "\n".join(
             content
         ).strip()
 
-    return structured_sections   
+    # Preserve the original line boundaries.
+    unclassified_text = "\n".join(
+        unclassified_blocks
+    ).strip()
+
+    return (
+        section_text,
+        unclassified_text,
+    )
+
+
+# =========================================
+# PARAGRAPH PRESERVATION
+# =========================================
+
+def _split_into_blocks(text):
+    """
+    Split unclassified content into manageable blocks.
+
+    Handles blank lines and common resume bullet boundaries.
+    """
+
+    if not text:
+        return []
+
+    text = text.replace(
+        "\r\n",
+        "\n",
+    )
+
+    text = text.replace(
+        "\r",
+        "\n",
+    )
+
+    # Preserve blank-line paragraph boundaries.
+    paragraphs = re.split(
+        r"\n\s*\n",
+        text,
+    )
+
+    blocks = []
+
+    for paragraph in paragraphs:
+
+        paragraph = paragraph.strip()
+
+        if not paragraph:
+            continue
+
+        # Split remaining multiline content into separate
+        # lines when it appears to represent separate items.
+        lines = [
+            line.strip()
+            for line in paragraph.splitlines()
+            if line.strip()
+        ]
+
+        if len(lines) <= 1:
+
+            blocks.append(
+                paragraph
+            )
+
+        else:
+
+            blocks.extend(
+                lines
+            )
+
+    return blocks
+
+
+# =========================================
+# SEMANTIC SECTION CLASSIFICATION
+# =========================================
+
+@lru_cache(maxsize=1)
+def _get_section_embeddings():
+    """
+    Cache embeddings for section descriptions.
+    """
+
+    model = get_sentence_model()
+
+    section_names = list(
+        SECTION_DESCRIPTIONS.keys()
+    )
+
+    descriptions = [
+        SECTION_DESCRIPTIONS[section]
+        for section in section_names
+    ]
+
+    embeddings = model.encode(
+        descriptions,
+        convert_to_numpy=True,
+        normalize_embeddings=True,
+    )
+
+    return (
+        section_names,
+        embeddings,
+    )
+
+
+def _classify_content(
+    block,
+    threshold=0.38,
+):
+    """
+    Classify an unstructured resume content block
+    using semantic similarity to section descriptions.
+    """
+
+    if not block or not block.strip():
+        return None
+
+    model = get_sentence_model()
+
+    section_names, section_embeddings = (
+        _get_section_embeddings()
+    )
+
+    block_embedding = model.encode(
+        [block],
+        convert_to_numpy=True,
+        normalize_embeddings=True,
+    )
+
+    similarities = np.dot(
+        block_embedding,
+        section_embeddings.T,
+    )[0]
+
+    best_index = int(
+        np.argmax(
+            similarities
+        )
+    )
+
+    best_score = float(
+        similarities[best_index]
+    )
+
+    if best_score < threshold:
+        return None
+
+    return section_names[
+        best_index
+    ]
+
+
+# =========================================
+# SEMANTIC FALLBACK
+# =========================================
+
+def _classify_unstructured_content(
+    unclassified_text,
+):
+    """
+    Classify preserved unstructured content.
+
+    Each block is classified individually to avoid
+    classifying an entire resume as one section.
+    """
+
+    classified = {
+        section: []
+        for section in SECTION_DESCRIPTIONS
+    }
+
+    if not unclassified_text:
+        return classified
+
+    blocks = _split_into_blocks(
+        unclassified_text
+    )
+
+    for block in blocks:
+
+        section = _classify_content(
+            block
+        )
+
+        if section:
+
+            classified[section].append(
+                block
+            )
+
+    return classified
+
+
+# =========================================
+# MAIN SECTION EXTRACTION
+# =========================================
+
+def extract_resume_sections(file_path):
+    """
+    Extract and classify resume sections.
+
+    Workflow:
+
+        1. Extract file text.
+        2. Parse recognizable headings.
+        3. Preserve unclassified content.
+        4. Split unclassified content into individual blocks.
+        5. Semantically classify individual blocks.
+        6. Merge fallback results into section output.
+
+    Returns:
+        Dictionary of resume sections.
+    """
+
+    text = extract_resume_text(
+        file_path
+    )
+
+    sections, unclassified_text = (
+        _parse_heading_sections(
+            text
+        )
+    )
+
+    fallback_sections = (
+        _classify_unstructured_content(
+            unclassified_text
+        )
+    )
+
+    for section, blocks in fallback_sections.items():
+
+        if not blocks:
+            continue
+
+        existing = sections.get(
+            section,
+            "",
+        )
+
+        fallback_text = "\n".join(
+            blocks
+        )
+
+        if existing:
+
+            sections[section] = (
+                existing
+                + "\n"
+                + fallback_text
+            )
+
+        else:
+
+            sections[section] = (
+                fallback_text
+            )
+
+    # Remove empty sections.
+    sections = {
+        section: content.strip()
+        for section, content in sections.items()
+        if content and content.strip()
+    }
+
+    return sections
