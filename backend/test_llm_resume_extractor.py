@@ -43,8 +43,8 @@ try:
     print("\nSKILL EVIDENCE:")
     pprint(result["skill_evidence"])
     print("\nLLM EVIDENCE VALIDATION RESULTS:")
-    for item in result["validation_results"]:
-     print(item)
+    print("\nLLM EVIDENCE VALIDATION RESULTS:")
+    pprint(result["validation_results"])
 
 except Exception as error:
     print("\nRESUME EXTRACTION FAILED!")

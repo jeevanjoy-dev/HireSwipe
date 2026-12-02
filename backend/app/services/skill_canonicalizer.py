@@ -690,6 +690,7 @@ def _merge_group_evidence(
 
     return {
         "skill": canonical_name,
+        "source_names": source_names,
         "evidence": merged_evidence,
         "source_verified": (
             bool(verified_values)

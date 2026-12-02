@@ -184,8 +184,9 @@ def extract_skills(text: str) -> List[str]:
     if not text or not text.strip():
         return []
 
-    prompt = SKILL_EXTRACTION_PROMPT.format(
-        text=text
+    prompt = SKILL_EXTRACTION_PROMPT.replace(
+    "{text}",
+    text
     )
 
     messages = [

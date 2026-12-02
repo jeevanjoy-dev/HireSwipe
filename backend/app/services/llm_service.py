@@ -72,9 +72,9 @@ def generate_response(
 
     content = response.choices[0].message.content
 
-    if not content:
-        raise RuntimeError(
-            "Groq returned an empty response."
-        )
+    if not isinstance(content, str) or not content.strip():
+     raise RuntimeError(
+        "Groq returned an empty response."
+    )
 
     return content.strip()

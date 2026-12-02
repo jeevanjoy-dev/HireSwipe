@@ -1,6 +1,5 @@
 
 import pytest
-
 from unittest.mock import patch
 
 from app.services import resume_matcher
@@ -55,11 +54,8 @@ def test_exact_match_receives_full_credit():
     )
 
     assert result["matched_skills"] == ["Python"]
-
     assert result["partially_matched_skills"] == []
-
     assert result["missing_skills"] == []
-
     assert result["skill_score"] == 1.0
 
 
@@ -71,7 +67,7 @@ def test_exact_match_receives_full_credit():
     "relationship, expected_credit, expected_category",
     [
         ("equivalent", 1.0, "matched"),
-        ("strongly_related", 1.0, "matched"),
+        ("strongly_related", 0.75, "matched"),
         ("partially_related", 0.5, "partial"),
         ("unrelated", 0.0, "missing"),
     ],
@@ -106,27 +102,19 @@ def test_relationship_credit(
     if expected_category == "matched":
 
         assert result["matched_skills"] == ["FastAPI"]
-
         assert result["partially_matched_skills"] == []
-
         assert result["missing_skills"] == []
 
     elif expected_category == "partial":
 
         assert result["matched_skills"] == []
-
-        assert result["partially_matched_skills"] == [
-            "FastAPI"
-        ]
-
+        assert result["partially_matched_skills"] == ["FastAPI"]
         assert result["missing_skills"] == []
 
     else:
 
         assert result["matched_skills"] == []
-
         assert result["partially_matched_skills"] == []
-
         assert result["missing_skills"] == ["FastAPI"]
 
 
@@ -164,10 +152,10 @@ def test_one_resume_skill_cannot_match_two_job_skills():
 
     # One resume skill can satisfy only one job requirement.
     assert len(result["matched_skills"]) == 1
-
     assert len(result["missing_skills"]) == 1
 
-    assert result["skill_score"] == 0.5
+    # 0.75 credit / 2 job requirements
+    assert result["skill_score"] == 0.375
 
     assert len(result["match_details"]) == 1
 
@@ -204,14 +192,12 @@ def test_full_match_has_priority_over_partial_match():
             make_skills("FastAPI", "Flask"),
         )
 
-    # Full credit takes priority even when its similarity
-    # score is lower than the partial match.
+    # Strongly related match takes priority over partial match.
     assert result["matched_skills"] == ["Flask"]
 
     assert result["partially_matched_skills"] == []
 
     assert result["missing_skills"] == ["FastAPI"]
 
-    assert result["skill_score"] == 0.5
-
-
+    # 0.75 credit / 2 job requirements
+    assert result["skill_score"] == 0.375

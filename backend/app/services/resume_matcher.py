@@ -331,7 +331,7 @@ def _semantic_skill_matching(resume_skills, job_skills):
 
         credit_by_relationship = {
             "equivalent": 1.0,
-            "strongly_related": 1.0,
+            "strongly_related": 0.75,
             "partially_related": 0.5,
             "unrelated": 0.0,
         }
@@ -422,7 +422,7 @@ def _semantic_skill_matching(resume_skills, job_skills):
     matched_skills = [
         match["job_skill"]
         for match in selected_matches
-        if match["credit"] == 1.0
+        if match["credit"] in (1.0,0.75)
     ]
 
     partially_matched_skills = [
