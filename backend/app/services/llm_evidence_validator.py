@@ -134,58 +134,6 @@ def _flatten_skill_evidence(skill_evidence):
 
 
 # =========================================================
-# RESUME TEXT SEARCH
-# =========================================================
-
-def _get_all_resume_text(sections):
-
-    if not isinstance(sections, dict):
-        return ""
-
-    text_parts = []
-
-    for content in sections.values():
-
-        if isinstance(content, list):
-            content = " ".join(str(item) for item in content)
-
-        if isinstance(content, str) and content.strip():
-            text_parts.append(content)
-
-    return "\n".join(text_parts)
-
-
-def _skill_mentioned_in_text(skill, text):
-
-    text = _normalize_text(text)
-    skill = _normalize_text(skill)
-
-    if not skill or not text:
-        return False
-
-    # Literal normalized matching.
-    if skill in text:
-        return True
-
-    # Match punctuation variations such as:
-    # REST API / REST APIs
-    # C++ / C++
-    # Node.js / Node JS
-    normalized_skill = re.escape(skill)
-
-    normalized_skill = normalized_skill.replace(
-        r"\ ",
-        r"\s+",
-    )
-
-    pattern = r"(?<!\w)" + normalized_skill + r"(?!\w)"
-
-    return bool(
-        re.search(pattern, text)
-    )
-
-
-# =========================================================
 # SKILL-SPECIFIC VALIDATION
 # =========================================================
 
@@ -288,34 +236,34 @@ def _consolidate_results(results):
                         evidence_entry
                     )
 
-            contexts = list(dict.fromkeys(
-                item.get("context", "")
-                for item in positive_items
-            ))
-
             supported_skills.append({
                 "skill": skill_name,
                 "evidence": consolidated_evidence,
-                "contexts": contexts,
-                "original_skill_names": [],
             })
 
             all_results.extend(positive_items)
             continue
 
         # A skill is unsupported when all its evidence
-        # is classified as negative.
+        # is classified as negative or empty.
+        consolidated_evidence = []
+
+        for item in negative_items:
+
+            evidence_entry = {
+                "text": item.get("evidence", ""),
+                "context": item.get("context", ""),
+            }
+
+            if evidence_entry not in consolidated_evidence:
+                consolidated_evidence.append(
+                    evidence_entry
+                )
+
         unsupported_skills.append({
             "skill": skill_name,
-            "evidence": [
-                item.get("evidence", "")
-                for item in negative_items
-            ],
-            "contexts": list(dict.fromkeys(
-                item.get("context", "")
-                for item in negative_items
-            )),
-            "reason": "Negative evidence.",
+            "evidence": consolidated_evidence,
+            "reason": "Negative or insufficient evidence.",
         })
 
         all_results.extend(negative_items)

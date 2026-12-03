@@ -1,4 +1,3 @@
-
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,7 +33,7 @@ def safe_dict(value):
 # =====================================
 
 resume_path = Path(
-    r"C:\Users\User\Downloads\Jeevan_Joy_Junior_Software_Developer resume .pdf"
+    r"C:\Users\User\Downloads\Alex_Thomas_Resume.pdf"
 )
 
 if not resume_path.exists():
@@ -134,10 +133,7 @@ for section, content in llm_sections.items():
 print("\n========== EXTRACTED SKILL EVIDENCE ==========")
 
 skill_evidence = safe_list(
-    llm_result.get(
-        "skill_evidence",
-        [],
-    )
+    llm_result.get("skill_evidence", [])
 )
 
 for item in skill_evidence:
@@ -145,51 +141,29 @@ for item in skill_evidence:
     if not isinstance(item, dict):
         continue
 
-    print(
-        f"\nSkill: {item.get('skill')}"
-    )
-
-    print(
-        "Source verified:",
-        item.get("source_verified"),
-    )
+    print(f"\nSkill: {item.get('skill')}")
 
     evidence_items = safe_list(
-        item.get(
-            "evidence",
-            [],
-        )
+        item.get("evidence", [])
     )
 
     for evidence_item in evidence_items:
 
-        if isinstance(
-            evidence_item,
-            dict,
-        ):
+        if isinstance(evidence_item, dict):
 
             print(
                 "Evidence:",
-                evidence_item.get(
-                    "text",
-                    "",
-                ),
+                evidence_item.get("text", "")
             )
 
             print(
                 "Context:",
-                evidence_item.get(
-                    "context",
-                    "",
-                ),
+                evidence_item.get("context", "")
             )
 
-        else:
+        elif isinstance(evidence_item, str):
 
-            print(
-                "Evidence:",
-                evidence_item,
-            )
+            print("Evidence:", evidence_item)
 
 
 # =====================================
@@ -197,36 +171,21 @@ for item in skill_evidence:
 # =====================================
 
 validation_result = safe_dict(
-    llm_result.get(
-        "validation_results",
-        {},
-    )
+    llm_result.get("validation_results", {})
 )
 
-print(
-    "\n========== LLM EVIDENCE VALIDATION =========="
-)
-
+print("\n========== LLM EVIDENCE VALIDATION ==========")
 
 supported_skills = safe_list(
-    validation_result.get(
-        "supported_skills",
-        [],
-    )
+    validation_result.get("supported_skills", [])
 )
 
 unsupported_skills = safe_list(
-    validation_result.get(
-        "unsupported_skills",
-        [],
-    )
+    validation_result.get("unsupported_skills", [])
 )
 
 rejected_evidence = safe_list(
-    validation_result.get(
-        "rejected_evidence",
-        [],
-    )
+    validation_result.get("rejected_evidence", [])
 )
 
 
@@ -241,52 +200,29 @@ for item in supported_skills:
     if not isinstance(item, dict):
         continue
 
-    print(
-        f"\nSkill: {item.get('skill')}"
-    )
-
-    print(
-        "Supporting contexts:",
-        item.get(
-            "supporting_contexts",
-            [],
-        ),
-    )
-
-    print(
-        "Original skill names:",
-        item.get(
-            "original_names",
-            [],
-        ),
-    )
+    print(f"\nSkill: {item.get('skill')}")
 
     print("Evidence:")
 
     for evidence_item in safe_list(
-        item.get(
-            "evidence",
-            [],
-        )
+        item.get("evidence", [])
     ):
 
-        if isinstance(
-            evidence_item,
-            dict,
-        ):
+        if isinstance(evidence_item, dict):
 
             print(
                 " -",
-                evidence_item.get(
-                    "text",
-                    "",
-                ),
-                "| Context:",
-                evidence_item.get(
-                    "context",
-                    "",
-                ),
+                evidence_item.get("text", "")
             )
+
+            print(
+                "   Context:",
+                evidence_item.get("context", "")
+            )
+
+        elif isinstance(evidence_item, str):
+
+            print(" -", evidence_item)
 
 
 # -------------------------------------
@@ -297,30 +233,18 @@ print("\nUNSUPPORTED SKILLS")
 
 for item in unsupported_skills:
 
-    if isinstance(
-        item,
-        dict,
-    ):
+    if isinstance(item, dict):
 
-        print(
-            "\nSkill:",
-            item.get("skill"),
-        )
+        print("\nSkill:", item.get("skill"))
 
         print(
             "Reason:",
-            item.get(
-                "reason",
-                "",
-            ),
+            item.get("reason", "")
         )
 
     else:
 
-        print(
-            "-",
-            item,
-        )
+        print("-", item)
 
 
 # -------------------------------------
@@ -331,11 +255,28 @@ print("\nREJECTED EVIDENCE")
 
 for item in rejected_evidence:
 
-    print(
-        "-",
-        item,
-    )
+    if isinstance(item, dict):
 
+        print("\nSkill:", item.get("skill"))
+
+        print(
+            "Evidence:",
+            item.get("evidence", "")
+        )
+
+        print(
+            "Context:",
+            item.get("context", "")
+        )
+
+        print(
+            "Reason:",
+            item.get("reason", "")
+        )
+
+    else:
+
+        print("-", item)
 
 # =====================================
 # 8. SAMPLE JOB FOR TESTING
@@ -388,7 +329,6 @@ job_skills = [
     "JWT Authentication",
 ]
 
-
 print(
     "Job skills:",
     job_skills,
@@ -396,7 +336,66 @@ print(
 
 
 # =====================================
-# 10. CALCULATE JOB MATCH
+# 10. DISPLAY STRUCTURED EMPLOYMENT RECORDS
+# =====================================
+
+print("\n========== STRUCTURED EMPLOYMENT RECORDS ==========")
+
+experience_records = safe_list(
+    llm_result.get(
+        "experience_records",
+        [],
+    )
+)
+
+print(
+    "Total employment records:",
+    len(experience_records),
+)
+
+for record in experience_records:
+
+    if not isinstance(record, dict):
+        continue
+
+    print(
+        "\nJob title:",
+        record.get("job_title"),
+    )
+
+    print(
+        "Company:",
+        record.get("company"),
+    )
+
+    print(
+        "Start date:",
+        record.get("start_date"),
+    )
+
+    print(
+        "End date:",
+        record.get("end_date"),
+    )
+
+    print(
+        "Duration:",
+        record.get("duration"),
+    )
+
+    print(
+        "Responsibilities:",
+        record.get("responsibilities", []),
+    )
+
+    print(
+        "Technologies:",
+        record.get("technologies", []),
+    )
+
+
+# =====================================
+# 11. CALCULATE JOB MATCH
 # =====================================
 
 print(
@@ -410,6 +409,7 @@ result = calculate_job_match(
     job,
     validated_skill_evidence=validation_result,
     job_skills=job_skills,
+    experience_records=experience_records,
 )
 
 matching_time = (
@@ -424,7 +424,7 @@ print(
 
 
 # =====================================
-# 11. DISPLAY MATCHING RESULTS
+# 12. DISPLAY MATCHING RESULTS
 # =====================================
 
 print(
@@ -455,20 +455,14 @@ print(
 )
 
 print(
-    "Experience Semantic Score:",
-    result["experience_semantic_score"],
-    "%",
-)
-
-print(
-    "Numerical Experience Score:",
-    result["numerical_experience_score"],
-    "%",
-)
-
-print(
-    "Candidate Experience:",
+    "Weighted Relevant Experience:",
     result["candidate_experience_years"],
+    "years",
+)
+
+print(
+    "Total Calendar Employment Experience:",
+    result["total_calendar_experience_years"],
     "years",
 )
 
@@ -495,12 +489,52 @@ for skill in result.get(
         skill,
     )
 
+
+# -------------------------------------
+# STRONGLY RELATED SKILLS
+# -------------------------------------
+
+print("\nStrongly related skills:")
+
+for skill in result.get(
+    "strongly_related_skills",
+    [],
+):
+
+    print(
+        "-",
+        skill,
+    )
+
+
+# -------------------------------------
+# PARTIALLY MATCHED SKILLS
+# -------------------------------------
+
 print("\nPartially matched skills:")
-for skill in result.get("partially_matched_skills", []):
-    print("-", skill)
+
+for skill in result.get(
+    "partially_matched_skills",
+    [],
+):
+
+    print(
+        "-",
+        skill,
+    )
+
+
+# -------------------------------------
+# DETAILED SKILL MATCHING
+# -------------------------------------
 
 print("\nDetailed skill matching:")
-for detail in result.get("skill_match_details", []):
+
+for detail in result.get(
+    "skill_match_details",
+    [],
+):
+
     print(detail)
 
 
@@ -518,6 +552,162 @@ for skill in result.get(
     print(
         "-",
         skill,
+    )
+
+
+# =====================================
+# 13. STRUCTURED EXPERIENCE RESULTS
+# =====================================
+
+print("\n========== EXPERIENCE MATCHING DETAILS ==========")
+
+experience_details = safe_dict(
+    result.get(
+        "experience_details",
+        {},
+    )
+)
+
+if experience_details:
+
+    print(
+        "Target job:",
+        experience_details.get("target_job"),
+    )
+
+    print(
+        "Total employment records:",
+        experience_details.get("total_records"),
+    )
+
+    print(
+        "Total calendar experience:",
+        experience_details.get("total_calendar_years"),
+        "years",
+    )
+
+    print(
+        "Weighted relevant experience:",
+        experience_details.get("weighted_relevant_years"),
+        "years",
+    )
+
+    print("\nEMPLOYMENT EVALUATIONS")
+
+    for record in safe_list(
+        experience_details.get(
+            "evaluated_records",
+            [],
+        )
+    ):
+
+        print("\nJob title:", record.get("job_title"))
+
+        print(
+            "Company:",
+            record.get("company"),
+        )
+
+        print(
+            "Duration:",
+            record.get("duration"),
+        )
+
+        print(
+            "Duration in months:",
+            record.get("duration_months"),
+        )
+
+        print(
+            "Classification:",
+            record.get("classification"),
+        )
+
+        print(
+            "Relevance credit:",
+            record.get(
+                "relevance_credit",
+                record.get("credit"),
+            ),
+        )
+
+        print(
+            "Relevance reason:",
+            record.get("relevance_reason"),
+        )
+
+        print(
+            "Matching evidence:",
+            record.get("matching_evidence"),
+        )
+
+        print(
+            "Missing or different areas:",
+            record.get("missing_or_different_areas"),
+        )
+
+else:
+
+    print(
+        "Structured experience details are not available."
+    )
+
+
+# -------------------------------------
+# WEIGHTED EXPERIENCE BREAKDOWN
+# -------------------------------------
+
+print("\n========== WEIGHTED EXPERIENCE BREAKDOWN ==========")
+
+weighted_details = safe_dict(
+    result.get(
+        "weighted_experience_details",
+        {},
+    )
+)
+
+if weighted_details:
+
+    print(
+        "Total weighted relevant months:",
+        weighted_details.get("total_weighted_relevant_months"),
+    )
+
+    print(
+        "Total weighted relevant years:",
+        weighted_details.get("total_weighted_relevant_years"),
+    )
+
+    print(
+        "Unique calendar months:",
+        weighted_details.get("unique_calendar_months"),
+    )
+
+    print(
+        "Date-based weighted months:",
+        weighted_details.get("date_based_weighted_months"),
+    )
+
+    print(
+        "Undated weighted months:",
+        weighted_details.get("undated_weighted_months"),
+    )
+
+    print("\nRecord breakdown:")
+
+    for record in safe_list(
+        weighted_details.get(
+            "record_breakdown",
+            [],
+        )
+    ):
+
+        print(record)
+
+else:
+
+    print(
+        "Weighted experience breakdown is not available."
     )
 
 
@@ -539,7 +729,7 @@ for suggestion in result.get(
 
 
 # =====================================
-# 12. EXECUTION SUMMARY
+# 14. EXECUTION SUMMARY
 # =====================================
 
 total_time = (
@@ -555,46 +745,31 @@ print(
 
 print(
     "Text extraction:",
-    round(
-        text_extraction_time,
-        2,
-    ),
+    round(text_extraction_time, 2),
     "seconds",
 )
 
 print(
     "Section parsing:",
-    round(
-        parsing_time,
-        2,
-    ),
+    round(parsing_time, 2),
     "seconds",
 )
 
 print(
     "LLM extraction:",
-    round(
-        llm_extraction_time,
-        2,
-    ),
+    round(llm_extraction_time, 2),
     "seconds",
 )
 
 print(
     "Job matching:",
-    round(
-        matching_time,
-        2,
-    ),
+    round(matching_time, 2),
     "seconds",
 )
 
 print(
     "Total execution:",
-    round(
-        total_time,
-        2,
-    ),
+    round(total_time, 2),
     "seconds",
 )
 

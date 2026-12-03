@@ -1,3 +1,4 @@
+
 import json
 import re
 
@@ -89,11 +90,16 @@ def _extract_json(response):
 
 
 # =========================================
-# SECTION EXTRACTION
+# RESUME SECTION AND EMPLOYMENT EXTRACTION
 # =========================================
 
 def _extract_sections(resume_text):
-    """Extract the original content into resume sections."""
+    """
+    Extract original resume sections and structured employment records.
+
+    The original experience section remains a string.
+    Individual employment positions are returned separately.
+    """
 
     prompt = """
 You are a resume document extraction system.
@@ -111,48 +117,84 @@ Extract the resume content into these sections:
 - languages
 - interests
 
-RULES:
+Additionally, extract individual employment records from the
+experience section.
+
+SECTION EXTRACTION RULES:
 
 1. Extract information that actually appears in the resume.
-
 2. Do not invent information.
-
 3. Do not embellish or exaggerate the candidate's experience.
-
 4. Preserve technical details, technologies, skill names,
    descriptions and relevant bullet points.
-
 5. Preserve skill mentions even if they are brief.
-
 6. Preserve skill mentions even if they appear in the summary,
    skills list, experience, projects, education or other sections.
-
 7. Do not remove technical terms simply because they appear
    in an unusual section.
-
 8. Do not move information from one section to another.
-
 9. If a section is absent, return an empty string.
-
 10. Contact information should not be included.
+11. The experience field must preserve the original experience
+    section as a single string.
+12. Do not include academic or personal projects as employment.
+13. Do not treat education, certifications or coursework as jobs.
 
-11. Every output value must be a string.
+EMPLOYMENT RECORD EXTRACTION RULES:
 
-12. Return only valid JSON.
+1. Create one record for each distinct employment position.
+2. Include full-time jobs, part-time jobs, contract positions
+   and internships when explicitly listed as employment.
+3. Do not combine different positions into one record.
+4. Do not omit a position because it appears unrelated to
+   the candidate's target career.
+5. Extract actual responsibilities and work activities.
+6. Preserve the original meaning of responsibilities.
+7. Extract technologies and tools only when explicitly mentioned
+   in that employment record.
+8. Do not infer technologies from job titles.
+9. Do not infer responsibilities from job titles.
+10. Do not include academic or personal projects as employment.
+11. Preserve dates and duration exactly as written.
+12. If a field is not available, return an empty string.
+13. If no employment records are present, return an empty list.
+14. Do not calculate employment duration from dates.
+15. Do not calculate total years of experience.
+16. Do not classify employment relevance.
+17. Do not assign equivalence or relationship categories.
+18. Do not decide whether an employment record is relevant
+    to a particular job.
+
+That analysis will happen in a separate matching stage.
+
+Return only valid JSON.
 
 OUTPUT FORMAT:
 
 {
-    "summary": "",
-    "skills": "",
-    "experience": "",
-    "projects": "",
-    "education": "",
-    "certifications": "",
-    "achievements": "",
-    "publications": "",
-    "languages": "",
-    "interests": ""
+    "sections": {
+        "summary": "",
+        "skills": "",
+        "experience": "",
+        "projects": "",
+        "education": "",
+        "certifications": "",
+        "achievements": "",
+        "publications": "",
+        "languages": "",
+        "interests": ""
+    },
+    "experience_records": [
+        {
+            "job_title": "",
+            "company": "",
+            "start_date": "",
+            "end_date": "",
+            "duration": "",
+            "responsibilities": [],
+            "technologies": []
+        }
+    ]
 }
 """
 
@@ -167,6 +209,7 @@ OUTPUT FORMAT:
                 "content": resume_text,
             },
         ],
+        response_format={"type": "json_object"},
         temperature=0.1,
         max_completion_tokens=4000,
     )
@@ -178,11 +221,18 @@ OUTPUT FORMAT:
             "Section extraction did not return a JSON object."
         )
 
+    # Support the new nested response structure.
+    raw_sections = extracted.get("sections")
+
+    # Compatibility with the previous flat response structure.
+    if not isinstance(raw_sections, dict):
+        raw_sections = extracted
+
     sections = {}
 
     for section in RESUME_SECTIONS:
 
-        value = extracted.get(section, "")
+        value = raw_sections.get(section, "")
 
         if value is None:
             value = ""
@@ -192,7 +242,82 @@ OUTPUT FORMAT:
 
         sections[section] = value.strip()
 
-    return sections
+    # =====================================
+    # STRUCTURED EMPLOYMENT RECORDS
+    # =====================================
+
+    raw_records = extracted.get("experience_records", [])
+
+    if not isinstance(raw_records, list):
+        raise ValueError(
+            "LLM experience_records output must be a list."
+        )
+
+    experience_records = []
+
+    def clean_string(value):
+        if isinstance(value, str):
+            return value.strip()
+
+        return ""
+
+    for record in raw_records:
+
+        if not isinstance(record, dict):
+            continue
+
+        responsibilities = record.get("responsibilities", [])
+        technologies = record.get("technologies", [])
+
+        if not isinstance(responsibilities, list):
+            responsibilities = []
+
+        if not isinstance(technologies, list):
+            technologies = []
+
+        cleaned_record = {
+            "job_title": clean_string(
+                record.get("job_title")
+            ),
+
+            "company": clean_string(
+                record.get("company")
+            ),
+
+            "start_date": clean_string(
+                record.get("start_date")
+            ),
+
+            "end_date": clean_string(
+                record.get("end_date")
+            ),
+
+            "duration": clean_string(
+                record.get("duration")
+            ),
+
+            "responsibilities": [
+                item.strip()
+                for item in responsibilities
+                if isinstance(item, str) and item.strip()
+            ],
+
+            "technologies": [
+                item.strip()
+                for item in technologies
+                if isinstance(item, str) and item.strip()
+            ],
+        }
+
+        # Avoid completely empty employment records.
+        if (
+            cleaned_record["job_title"]
+            or cleaned_record["company"]
+            or cleaned_record["responsibilities"]
+        ):
+            experience_records.append(cleaned_record)
+
+    return sections, experience_records
 
 
 # =========================================
@@ -400,8 +525,9 @@ OUTPUT FORMAT:
                 ),
             },
         ],
+        response_format={"type": "json_object"},
         temperature=0.1,
-        max_completion_tokens=4000,
+        max_completion_tokens=8000,
     )
 
     extracted = _extract_json(response)
@@ -497,7 +623,6 @@ OUTPUT FORMAT:
             {
                 "skill": skill,
                 "evidence": cleaned_evidence,
-                "source_verified": False,
             }
         )
 
@@ -508,7 +633,7 @@ OUTPUT FORMAT:
 # GROUP SKILL EVIDENCE
 # =========================================
 
-def _group_verified_evidence(skill_evidence):
+def _group_skill_evidence(skill_evidence):
     """
     Group identical skill names.
 
@@ -546,7 +671,6 @@ def _group_verified_evidence(skill_evidence):
             grouped[key] = {
                 "skill": skill.strip(),
                 "evidence": [],
-                "source_verified": False,
             }
 
         for evidence_item in evidence_items:
@@ -585,10 +709,11 @@ def extract_resume_information(resume_text):
     Pipeline:
 
         1. Extract resume sections.
-        2. Extract open-vocabulary technical skills.
-        3. Preserve every skill occurrence and section.
-        4. Group identical skill names.
-        5. Validate the extracted evidence.
+        2. Extract structured employment records.
+        3. Extract open-vocabulary technical skills.
+        4. Preserve every skill occurrence and section.
+        5. Group identical skill names.
+        6. Validate the extracted evidence.
 
     Returns structured resume information.
     """
@@ -605,8 +730,8 @@ def extract_resume_information(resume_text):
             "Resume text cannot be empty."
         )
 
-    # Stage 1: Extract resume sections.
-    sections = _extract_sections(
+    # Stage 1: Extract resume sections and employment records.
+    sections, experience_records = _extract_sections(
         resume_text
     )
 
@@ -619,7 +744,7 @@ def extract_resume_information(resume_text):
 
     # Stage 3: Group identical skill names.
     grouped_skill_evidence = (
-        _group_verified_evidence(
+        _group_skill_evidence(
             extracted_skill_evidence
         )
     )
@@ -634,6 +759,8 @@ def extract_resume_information(resume_text):
 
     return {
         "sections": sections,
+
+        "experience_records": experience_records,
 
         "skill_evidence": grouped_skill_evidence,
 

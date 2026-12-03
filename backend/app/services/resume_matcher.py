@@ -6,6 +6,16 @@ from app.services.semantic_skill_matcher import (
     match_skill_pairs,
     SEMANTIC_CANDIDATE_THRESHOLD,
 )
+from app.services.experience_duration import (
+    calculate_employment_durations,
+    calculate_unique_experience_months,
+)
+from app.services.experience_relevance_evaluator import (
+    evaluate_employment_relevance,
+)
+from app.services.weighted_experience import (
+    calculate_weighted_relevant_experience,
+)
 
 
 # =========================================
@@ -15,9 +25,6 @@ from app.services.semantic_skill_matcher import (
 SKILL_WEIGHT = 0.40
 EXPERIENCE_WEIGHT = 0.30
 PROJECT_WEIGHT = 0.30
-
-SEMANTIC_EXPERIENCE_WEIGHT = 0.60
-NUMERICAL_EXPERIENCE_WEIGHT = 0.40
 
 
 # =========================================
@@ -34,15 +41,7 @@ SKILL_ALIASES = {
 
 
 def _canonical_skill(skill):
-    """
-    Convert known equivalent skill names to a
-    common canonical representation.
-
-    Only explicitly defined aliases are normalized.
-    """
-
     skill = str(skill).strip().casefold()
-
     return SKILL_ALIASES.get(skill, skill)
 
 
@@ -51,7 +50,6 @@ def _canonical_skill(skill):
 # =========================================
 
 def _get_text(value):
-
     if value is None:
         return ""
 
@@ -62,10 +60,6 @@ def _get_text(value):
 
 
 def _normalize_skills(skills):
-    """
-    Normalize skill names without extracting skills.
-    """
-
     if not skills:
         return {}
 
@@ -75,7 +69,6 @@ def _normalize_skills(skills):
     normalized = {}
 
     for skill in skills:
-
         if isinstance(skill, dict):
             skill = skill.get("skill")
 
@@ -95,18 +88,9 @@ def _normalize_skills(skills):
 # =========================================
 
 def _get_job_sections(job):
-
-    title = _get_text(
-        getattr(job, "title", "")
-    )
-
-    description = _get_text(
-        getattr(job, "description", "")
-    )
-
-    requirements = _get_text(
-        getattr(job, "requirements", "")
-    )
+    title = _get_text(getattr(job, "title", ""))
+    description = _get_text(getattr(job, "description", ""))
+    requirements = _get_text(getattr(job, "requirements", ""))
 
     project_target = " ".join(
         part
@@ -119,16 +103,8 @@ def _get_job_sections(job):
         "skills": requirements,
         "experience": description,
         "projects": project_target,
-        "experience_min": getattr(
-            job,
-            "experience_min",
-            None,
-        ),
-        "experience_max": getattr(
-            job,
-            "experience_max",
-            None,
-        ),
+        "experience_min": getattr(job, "experience_min", None),
+        "experience_max": getattr(job, "experience_max", None),
     }
 
 
@@ -136,29 +112,29 @@ def _get_job_sections(job):
 # RESUME SECTION EXTRACTION
 # =========================================
 
-def _extract_resume_sections(resume_sections):
-    """
-    Expected keys:
-        skills
-        experience
-        projects
-    """
-
+def _extract_resume_sections(
+    resume_sections,
+    experience_records=None,
+):
     if not isinstance(resume_sections, dict):
         raise ValueError(
             "Resume sections must be a dictionary."
         )
 
+    if experience_records is None:
+        experience_records = resume_sections.get(
+            "experience_records",
+            [],
+        )
+
+    if not isinstance(experience_records, list):
+        experience_records = []
+
     return {
-        "skills": _get_text(
-            resume_sections.get("skills")
-        ),
-        "experience": _get_text(
-            resume_sections.get("experience")
-        ),
-        "projects": _get_text(
-            resume_sections.get("projects")
-        ),
+        "skills": _get_text(resume_sections.get("skills")),
+        "experience": _get_text(resume_sections.get("experience")),
+        "experience_records": experience_records,
+        "projects": _get_text(resume_sections.get("projects")),
     }
 
 
@@ -170,12 +146,6 @@ def _semantic_similarity(
     resume_section,
     job_section,
 ):
-    """
-    Sentence Transformer cosine similarity.
-
-    No TF-IDF or LLM is used here.
-    """
-
     resume_section = _get_text(resume_section)
     job_section = _get_text(job_section)
 
@@ -201,11 +171,7 @@ def _semantic_similarity(
     )
 
     return float(
-        np.clip(
-            similarity,
-            0.0,
-            1.0,
-        )
+        np.clip(similarity, 0.0, 1.0)
     )
 
 
@@ -213,24 +179,22 @@ def _semantic_similarity(
 # SKILL MATCHING
 # =========================================
 
-def _semantic_skill_matching(resume_skills, job_skills):
+def _semantic_skill_matching(
+    resume_skills,
+    job_skills,
+):
     """
-    Match validated resume skills against job requirements.
-
     Matching priority:
       1. Exact and explicitly defined alias matches.
-      2. Sentence Transformer retrieves potentially related pairs.
-      3. The LLM classifies each retrieved pair.
-      4. A one-to-one assignment applies deterministic credit.
+      2. Sentence Transformer candidate retrieval.
+      3. LLM relationship classification.
+      4. One-to-one assignment.
 
-    Credit:
-      exact / equivalent:1.0
+    Credits:
+      exact / equivalent: 1.0
       strongly_related: 0.75
       partially_related: 0.5
       unrelated: 0.0
-
-    Embedding similarity is used only for candidate retrieval and
-    tie-breaking. It does not decide whether a skill is a match.
     """
 
     resume_skills = list(resume_skills.values())
@@ -239,6 +203,7 @@ def _semantic_skill_matching(resume_skills, job_skills):
     if not job_skills:
         return {
             "matched_skills": [],
+            "strongly_related_skills": [],
             "partially_matched_skills": [],
             "missing_skills": [],
             "skill_score": None,
@@ -248,6 +213,7 @@ def _semantic_skill_matching(resume_skills, job_skills):
     if not resume_skills:
         return {
             "matched_skills": [],
+            "strongly_related_skills": [],
             "partially_matched_skills": [],
             "missing_skills": job_skills,
             "skill_score": 0.0,
@@ -258,7 +224,7 @@ def _semantic_skill_matching(resume_skills, job_skills):
     used_job_indices = set()
     selected_matches = []
 
-    # 1. Exact and explicitly defined alias matches.
+    # Exact and alias matching.
 
     resume_canonical = [
         _canonical_skill(skill)
@@ -271,7 +237,6 @@ def _semantic_skill_matching(resume_skills, job_skills):
     ]
 
     for job_index, job_skill in enumerate(job_skills):
-
         for resume_index, resume_skill in enumerate(resume_skills):
 
             if job_index in used_job_indices:
@@ -281,7 +246,6 @@ def _semantic_skill_matching(resume_skills, job_skills):
                 continue
 
             if job_canonical[job_index] == resume_canonical[resume_index]:
-
                 selected_matches.append({
                     "job_index": job_index,
                     "resume_index": resume_index,
@@ -295,10 +259,9 @@ def _semantic_skill_matching(resume_skills, job_skills):
 
                 used_job_indices.add(job_index)
                 used_resume_indices.add(resume_index)
-
                 break
 
-    # 2. Retrieve and classify remaining skill pairs.
+    # Retrieve and classify remaining skill pairs.
 
     remaining_job_indices = [
         index
@@ -347,9 +310,6 @@ def _semantic_skill_matching(resume_skills, job_skills):
                 0.0,
             )
 
-            # Unrelated pairs receive no credit
-            # and do not consume either skill.
-
             if credit <= 0.0:
                 continue
 
@@ -371,7 +331,10 @@ def _semantic_skill_matching(resume_skills, job_skills):
                 None,
             )
 
-            if local_job_index is None or local_resume_index is None:
+            if (
+                local_job_index is None
+                or local_resume_index is None
+            ):
                 continue
 
             candidate_matches.append({
@@ -387,9 +350,6 @@ def _semantic_skill_matching(resume_skills, job_skills):
                 "match_type": "semantic",
                 "explanation": decision.get("explanation", ""),
             })
-
-        # Prefer full-credit relationships,
-        # then higher retrieval similarity.
 
         candidate_matches.sort(
             key=lambda item: (
@@ -417,12 +377,16 @@ def _semantic_skill_matching(resume_skills, job_skills):
 
             selected_matches.append(match)
 
-    # 3. Calculate skill categories and weighted skill score.
-
     matched_skills = [
         match["job_skill"]
         for match in selected_matches
-        if match["credit"] in (1.0,0.75)
+        if match["credit"] == 1.0
+    ]
+
+    strongly_related_skills = [
+        match["job_skill"]
+        for match in selected_matches
+        if match["credit"] == 0.75
     ]
 
     partially_matched_skills = [
@@ -448,10 +412,7 @@ def _semantic_skill_matching(resume_skills, job_skills):
         {
             "job_skill": match["job_skill"],
             "resume_skill": match["resume_skill"],
-            "similarity": round(
-                match["similarity"],
-                4,
-            ),
+            "similarity": round(match["similarity"], 4),
             "match_type": match["match_type"],
             "relationship": match["relationship"],
             "credit": match["credit"],
@@ -462,141 +423,12 @@ def _semantic_skill_matching(resume_skills, job_skills):
 
     return {
         "matched_skills": matched_skills,
+        "strongly_related_skills": strongly_related_skills,
         "partially_matched_skills": partially_matched_skills,
         "missing_skills": missing_skills,
         "skill_score": skill_score,
         "match_details": match_details,
     }
-
-
-# =========================================
-# NUMERICAL EXPERIENCE EXTRACTION
-# =========================================
-
-def _extract_years_of_experience(text):
-    """
-    Extract explicitly stated experience durations.
-
-    Supports years and months.
-    """
-
-    if not text:
-        return None
-
-    patterns = [
-        (
-            r"(\d+(?:\.\d+)?)\s*\+?\s*"
-            r"(?:years?|yrs?)\s*(?:of\s+)?"
-            r"(?:professional\s+)?experience",
-            1.0,
-        ),
-        (
-            r"experience\s*(?:of\s+)?"
-            r"(\d+(?:\.\d+)?)\s*\+?\s*"
-            r"(?:years?|yrs?)",
-            1.0,
-        ),
-        (
-            r"(\d+(?:\.\d+)?)\s*\+?\s*"
-            r"months?\s*(?:of\s+)?experience",
-            1 / 12,
-        ),
-        (
-            r"experience\s*(?:of\s+)?"
-            r"(\d+(?:\.\d+)?)\s*\+?\s*months?",
-            1 / 12,
-        ),
-    ]
-
-    matches = []
-
-    for pattern, multiplier in patterns:
-
-        for match in re.finditer(
-            pattern,
-            text,
-            re.IGNORECASE,
-        ):
-
-            matches.append(
-                float(match.group(1))
-                * multiplier
-            )
-
-    return (
-        max(matches)
-        if matches
-        else None
-    )
-
-
-# =========================================
-# NUMERICAL EXPERIENCE SCORING
-# =========================================
-
-def _numerical_experience_score(
-    candidate_years,
-    minimum_years,
-    maximum_years,
-):
-    """
-    Compare candidate experience with the job's
-    stated experience requirement.
-
-    Maximum experience is not used as a penalty.
-    """
-
-    if candidate_years is None:
-        return None
-
-    if (
-        minimum_years is None
-        and maximum_years is None
-    ):
-        return None
-
-    minimum = (
-        float(minimum_years)
-        if minimum_years is not None
-        else 0.0
-    )
-
-    maximum = (
-        float(maximum_years)
-        if maximum_years is not None
-        else None
-    )
-
-    if minimum < 0:
-
-        raise ValueError(
-            "Minimum experience cannot be negative."
-        )
-
-    if (
-        maximum is not None
-        and maximum < minimum
-    ):
-
-        raise ValueError(
-            "Maximum experience cannot be less "
-            "than minimum experience."
-        )
-
-    if candidate_years < minimum:
-
-        if minimum == 0:
-            return 1.0
-
-        return float(
-            np.clip(
-                candidate_years / minimum,
-                0.0,
-                1.0,
-            )
-        )
-
-    return 1.0
 
 
 # =========================================
@@ -606,38 +438,14 @@ def _numerical_experience_score(
 def _get_validated_resume_skills(
     validated_skill_evidence,
 ):
-    """
-    Accept validator output in either format:
-
-    1. Structured validator result:
-       {
-            "supported_skills": [...]
-       }
-
-    2. Flat list:
-       [
-            {"skill": "Python", "status": "supported"}
-       ]
-
-    Structured supported_skills are trusted as the
-    validator's already-filtered output.
-
-    Flat-list entries require an explicit supported
-    status.
-    """
-
     if not validated_skill_evidence:
         return {}
 
-    # STRUCTURED VALIDATOR OUTPUT
-
     if isinstance(validated_skill_evidence, dict):
 
-        supported_items = (
-            validated_skill_evidence.get(
-                "supported_skills",
-                [],
-            )
+        supported_items = validated_skill_evidence.get(
+            "supported_skills",
+            [],
         )
 
         if not isinstance(supported_items, list):
@@ -648,26 +456,17 @@ def _get_validated_resume_skills(
         for item in supported_items:
 
             if isinstance(item, str):
-
                 supported_skills.append(item)
 
             elif isinstance(item, dict):
-
                 skill = item.get("skill")
 
                 if skill:
                     supported_skills.append(skill)
 
-        return _normalize_skills(
-            supported_skills
-        )
+        return _normalize_skills(supported_skills)
 
-    # FLAT LIST FORMAT
-
-    if not isinstance(
-        validated_skill_evidence,
-        list,
-    ):
+    if not isinstance(validated_skill_evidence, list):
         return {}
 
     supported_skills = []
@@ -685,12 +484,9 @@ def _get_validated_resume_skills(
         )
 
         if status == "supported" and skill:
-
             supported_skills.append(skill)
 
-    return _normalize_skills(
-        supported_skills
-    )
+    return _normalize_skills(supported_skills)
 
 
 # =========================================
@@ -698,14 +494,6 @@ def _get_validated_resume_skills(
 # =========================================
 
 def _weighted_average(components):
-    """
-    Normalize weighted scores using only available
-    components.
-
-    components:
-        [(score, weight), ...]
-    """
-
     available = [
         (score, weight)
         for score, weight in components
@@ -730,6 +518,208 @@ def _weighted_average(components):
 
 
 # =========================================
+# STRUCTURED EMPLOYMENT EXPERIENCE
+# =========================================
+
+def _evaluate_structured_experience(
+    experience_records,
+    job,
+):
+    """
+    Evaluate employment relevance, calculate durations,
+    and calculate overlap-aware weighted experience.
+    """
+
+    if (
+        not isinstance(experience_records, list)
+        or not experience_records
+    ):
+        return None
+
+    relevance_result = evaluate_employment_relevance(
+        experience_records,
+        job,
+    )
+
+    if not isinstance(relevance_result, dict):
+        raise ValueError(
+            "Employment relevance evaluator must return a dictionary."
+        )
+
+    evaluated_records = relevance_result.get(
+        "evaluated_records",
+        [],
+    )
+
+    if (
+        not isinstance(evaluated_records, list)
+        or not evaluated_records
+    ):
+        return None
+
+    duration_records = calculate_employment_durations(
+        evaluated_records
+    )
+
+    weighted_input = []
+
+    for record in duration_records:
+
+        processed = record.copy()
+
+        credit = processed.get("credit")
+
+        if credit is None:
+            credit = processed.get("relevance_credit")
+
+        if credit is None:
+
+            classification = processed.get("classification")
+
+            credit_by_classification = {
+                "equivalent": 1.0,
+                "strongly_related": 0.75,
+                "partially_related": 0.50,
+                "unrelated": 0.0,
+            }
+
+            credit = credit_by_classification.get(
+                classification,
+                0.0,
+            )
+
+        credit = float(credit)
+
+        if not 0.0 <= credit <= 1.0:
+            raise ValueError(
+                f"Invalid employment relevance credit: {credit}"
+            )
+
+        processed["credit"] = credit
+        weighted_input.append(processed)
+
+    weighted_result = calculate_weighted_relevant_experience(
+        weighted_input
+    )
+
+    unique_dated_months = calculate_unique_experience_months(
+        duration_records
+    )
+
+    undated_months = sum(
+        float(record.get("duration_months") or 0)
+        for record in duration_records
+        if (
+            record.get("start_month") is None
+            or record.get("end_month") is None
+        )
+    )
+
+    total_calendar_months = (
+        unique_dated_months + undated_months
+    )
+
+    # Fix for Target job: None.
+    # Use the evaluator's value when available.
+    # Otherwise, use the actual job title.
+
+    target_job = (
+        relevance_result.get("target_job")
+        or _get_text(getattr(job, "title", ""))
+        or None
+    )
+
+    return {
+        "target_job": target_job,
+        "evaluated_records": duration_records,
+        "total_records": len(duration_records),
+        "weighted_experience": weighted_result,
+        "total_calendar_months": total_calendar_months,
+        "total_calendar_years": round(
+            total_calendar_months / 12,
+            2,
+        ),
+        "weighted_relevant_years": weighted_result[
+            "total_weighted_relevant_years"
+        ],
+    }
+
+
+# =========================================
+# RANGE-BASED EXPERIENCE SCORING
+# =========================================
+
+def _range_based_experience_score(
+    candidate_years,
+    minimum_years,
+    maximum_years,
+):
+    """
+    Compare weighted relevant experience against the job range.
+
+    If maximum_years exists:
+        score = candidate_years / maximum_years
+
+    Otherwise:
+        use minimum_years as the denominator.
+
+    The score is capped at 1.0.
+    """
+
+    if candidate_years is None:
+        return None
+
+    candidate_years = float(candidate_years)
+
+    if candidate_years < 0:
+        raise ValueError(
+            "Candidate experience cannot be negative."
+        )
+
+    minimum = (
+        float(minimum_years)
+        if minimum_years is not None
+        else 0.0
+    )
+
+    maximum = (
+        float(maximum_years)
+        if maximum_years is not None
+        else None
+    )
+
+    if minimum < 0:
+        raise ValueError(
+            "Minimum experience cannot be negative."
+        )
+
+    if maximum is not None and maximum < minimum:
+        raise ValueError(
+            "Maximum experience cannot be less than minimum experience."
+        )
+
+    if maximum is not None:
+        denominator = maximum
+
+    elif minimum_years is not None:
+        denominator = minimum
+
+    else:
+        return None
+
+    if denominator <= 0:
+        return None
+
+    return float(
+        np.clip(
+            candidate_years / denominator,
+            0.0,
+            1.0,
+        )
+    )
+
+
+# =========================================
 # MAIN JOB MATCHING FUNCTION
 # =========================================
 
@@ -738,42 +728,27 @@ def calculate_job_match(
     job,
     validated_skill_evidence=None,
     job_skills=None,
+    experience_records=None,
 ):
     """
-    Calculate compatibility between structured resume
-    sections and a job object.
-
     Matching:
-
         Skills: 40%
         Experience: 30%
         Projects: 30%
 
     Experience:
-
-        Semantic: 60%
-        Numerical: 40%
-
-    Skills:
-
-        Exact and alias matching first.
-        Sentence Transformer candidate retrieval followed by LLM
-        relationship classification and weighted skill credit.
-
-    Skill extraction and job-skill preprocessing
-    must happen outside this function.
+        Structured employment relevance and duration,
+        converted into a range-based score using weighted relevant years.
     """
 
     sections = _extract_resume_sections(
-        resume_sections
+        resume_sections,
+        experience_records=experience_records,
     )
 
-    job_sections = _get_job_sections(
-        job
-    )
+    job_sections = _get_job_sections(job)
 
     if not any(sections.values()):
-
         raise ValueError(
             "Resume sections cannot all be empty."
         )
@@ -783,7 +758,6 @@ def calculate_job_match(
         job_sections["experience"],
         job_sections["projects"],
     ]):
-
         raise ValueError(
             "Job information cannot be empty."
         )
@@ -792,121 +766,81 @@ def calculate_job_match(
     # 1. TECHNICAL SKILL MATCHING
     # -------------------------------------
 
-    resume_skills = (
-        _get_validated_resume_skills(
-            validated_skill_evidence
-        )
+    resume_skills = _get_validated_resume_skills(
+        validated_skill_evidence
     )
 
-    job_skills_normalized = (
-        _normalize_skills(
-            job_skills
-        )
+    job_skills_normalized = _normalize_skills(
+        job_skills
     )
 
-    skill_matching_result = (
-        _semantic_skill_matching(
-            resume_skills,
-            job_skills_normalized,
-        )
+    skill_matching_result = _semantic_skill_matching(
+        resume_skills,
+        job_skills_normalized,
     )
 
-    matched_skills = (
-        skill_matching_result["matched_skills"]
-    )
+    matched_skills = skill_matching_result["matched_skills"]
 
-    missing_skills = (
-        skill_matching_result["missing_skills"]
+    missing_skills = skill_matching_result["missing_skills"]
+
+    strongly_related_skills = (
+        skill_matching_result["strongly_related_skills"]
     )
 
     partially_matched_skills = (
         skill_matching_result["partially_matched_skills"]
     )
 
-    skill_score = (
-        skill_matching_result["skill_score"]
-    )
+    skill_score = skill_matching_result["skill_score"]
 
-    skill_match_details = (
-        skill_matching_result["match_details"]
-    )
+    skill_match_details = skill_matching_result["match_details"]
 
     # -------------------------------------
-    # 2. EXPERIENCE MATCHING
+    # 2. STRUCTURED EXPERIENCE MATCHING
     # -------------------------------------
 
-    experience_semantic_score = (
-        _semantic_similarity(
-            sections["experience"],
-            job_sections["experience"],
-        )
-    )
+    minimum_years = job_sections["experience_min"]
+    maximum_years = job_sections["experience_max"]
 
-    candidate_years = (
-        _extract_years_of_experience(
-            sections["experience"]
-        )
-    )
+    structured_experience = None
 
-    minimum_years = (
-        job_sections["experience_min"]
-    )
+    if sections["experience_records"]:
 
-    maximum_years = (
-        job_sections["experience_max"]
-    )
-
-    # Attempt explicit experience extraction from
-    # the job description when the Job model fields
-    # are not populated.
-
-    if (
-        minimum_years is None
-        and maximum_years is None
-    ):
-
-        description_years = (
-            _extract_years_of_experience(
-                job_sections["experience"]
-            )
+        structured_experience = _evaluate_structured_experience(
+            sections["experience_records"],
+            job,
         )
 
-        if description_years is not None:
+    if structured_experience is not None:
 
-            minimum_years = (
-                description_years
-            )
+        experience_details = structured_experience
 
-    numerical_score = (
-        _numerical_experience_score(
-            candidate_years,
-            minimum_years,
-            maximum_years,
-        )
-    )
+        candidate_years = structured_experience[
+            "weighted_relevant_years"
+        ]
 
-    experience_score = (
-        _weighted_average([
-            (
-                experience_semantic_score,
-                SEMANTIC_EXPERIENCE_WEIGHT,
-            ),
-            (
-                numerical_score,
-                NUMERICAL_EXPERIENCE_WEIGHT,
-            ),
-        ])
+    else:
+
+        # Do not use generic semantic similarity or total
+        # resume-stated experience as a substitute for
+        # job-specific relevant experience.
+
+        experience_details = None
+        candidate_years = None
+
+    experience_score = _range_based_experience_score(
+        candidate_years,
+        minimum_years,
+        maximum_years,
     )
 
     # -------------------------------------
     # 3. PROJECT MATCHING
     # -------------------------------------
 
-    project_score = (
-        _semantic_similarity(
-            sections["projects"],
-            job_sections["projects"],
-        )
+    project_score = _semantic_similarity(
+        sections["projects"],
+        job_sections["projects"],
     )
 
     # -------------------------------------
@@ -980,7 +914,6 @@ def calculate_job_match(
     # -------------------------------------
 
     return {
-
         "match_percentage": round(
             final_score * 100,
             2,
@@ -988,63 +921,61 @@ def calculate_job_match(
 
         "matched_skills": matched_skills,
 
+        "strongly_related_skills": strongly_related_skills,
+
         "missing_skills": missing_skills,
 
         "partially_matched_skills": partially_matched_skills,
 
-        "skill_match_details": (
-            skill_match_details
-        ),
+        "skill_match_details": skill_match_details,
 
         "semantic_candidate_threshold": (
             SEMANTIC_CANDIDATE_THRESHOLD
         ),
 
         "skill_score": (
-            round(
-                skill_score * 100,
-                2,
-            )
+            round(skill_score * 100, 2)
             if skill_score is not None
             else None
         ),
 
         "experience_score": (
-            round(
-                experience_score * 100,
-                2,
-            )
+            round(experience_score * 100, 2)
             if experience_score is not None
             else None
         ),
 
-        "experience_semantic_score": (
-            round(
-                experience_semantic_score * 100,
-                2,
-            )
-            if experience_semantic_score is not None
+        "candidate_experience_years": candidate_years,
+
+        "total_calendar_experience_years": (
+            experience_details["total_calendar_years"]
+            if experience_details is not None
             else None
         ),
 
-        "numerical_experience_score": (
-            round(
-                numerical_score * 100,
-                2,
-            )
-            if numerical_score is not None
+        "weighted_relevant_experience_years": (
+            experience_details["weighted_relevant_years"]
+            if experience_details is not None
             else None
         ),
 
-        "candidate_experience_years": (
-            candidate_years
+        "employment_evaluation": (
+            experience_details["evaluated_records"]
+            if experience_details is not None
+            else []
         ),
+
+        "weighted_experience_details": (
+            experience_details["weighted_experience"]
+            if experience_details is not None
+            else None
+        ),
+
+        # Full object used by the integration test.
+        "experience_details": experience_details,
 
         "project_score": (
-            round(
-                project_score * 100,
-                2,
-            )
+            round(project_score * 100, 2)
             if project_score is not None
             else None
         ),
@@ -1067,15 +998,12 @@ def rank_jobs(
     Rank jobs using preprocessed skill data.
 
     job_skills_by_job:
-        Dictionary mapping job IDs to preprocessed
-        job skill lists.
+        Dictionary mapping job IDs to preprocessed job skill lists.
     """
 
     results = []
 
-    job_skills_by_job = (
-        job_skills_by_job or {}
-    )
+    job_skills_by_job = job_skills_by_job or {}
 
     for job in jobs:
 
@@ -1085,41 +1013,30 @@ def rank_jobs(
             None,
         )
 
-        processed_job_skills = (
-            job_skills_by_job.get(
-                job_id,
-                [],
-            )
+        processed_job_skills = job_skills_by_job.get(
+            job_id,
+            [],
         )
 
         result = calculate_job_match(
             resume_sections,
             job,
-            validated_skill_evidence=(
-                validated_skill_evidence
-            ),
-            job_skills=(
-                processed_job_skills
-            ),
+            validated_skill_evidence=validated_skill_evidence,
+            job_skills=processed_job_skills,
         )
 
         results.append({
-
             "job_id": job_id,
-
             "job_title": getattr(
                 job,
                 "title",
                 "",
             ),
-
             **result,
         })
 
     return sorted(
         results,
-        key=lambda item: (
-            item["match_percentage"]
-        ),
+        key=lambda item: item["match_percentage"],
         reverse=True,
     )
