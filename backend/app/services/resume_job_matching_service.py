@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+from app.services.llm_resume_extractor import extract_resume_information
 from app.services.job_retrieval_service import retrieve_jobs
 from app.services.resume_matcher import calculate_job_match
 
@@ -106,7 +107,7 @@ def match_resume_to_jobs(
     experience_records=None,
     top_k=5,
     job_domain=None,
-    min_similarity=0.40,
+    min_similarity=0.45,
     candidate_experience=None,
 ):
     """
@@ -140,6 +141,14 @@ def match_resume_to_jobs(
 
     if not retrieved_jobs:
         return []
+
+    print("\n========== RETRIEVED JOBS ==========")
+
+    for job in retrieved_jobs:
+        print(
+            f"{job['title']} | "
+            f"Similarity: {job['similarity']:.4f}"
+        )
 
     # -------------------------------------
     # 3. DETAILED MATCHING
@@ -202,3 +211,46 @@ def match_resume_to_jobs(
     )
 
     return results
+
+def analyze_resume_and_recommend_jobs(
+    resume_text,
+    top_k=5,
+    job_domain=None,
+    min_similarity=0.45,
+    candidate_experience=None,
+):
+    """
+    Complete resume analysis and job recommendation pipeline.
+
+    1. Extract structured resume information.
+    2. Validate skill evidence.
+    3. Retrieve relevant jobs.
+    4. Calculate detailed resume-job match scores.
+    5. Return ranked job recommendations.
+    """
+
+    if not isinstance(resume_text, str):
+        raise TypeError("resume_text must be a string.")
+
+    resume_text = resume_text.strip()
+
+    if not resume_text:
+        raise ValueError("Resume text cannot be empty.")
+
+    # Stage 1: Extract and validate resume information.
+    resume_information = extract_resume_information(
+        resume_text
+    )
+
+    # Stage 2: Retrieve and rank relevant jobs.
+    job_results = match_resume_to_jobs(
+        resume_sections=resume_information["sections"],
+        validated_skill_evidence=resume_information["validation_results"],
+        experience_records=resume_information["experience_records"],
+        top_k=top_k,
+        job_domain=job_domain,
+        min_similarity=min_similarity,
+        candidate_experience=candidate_experience,
+    )
+
+    return job_results

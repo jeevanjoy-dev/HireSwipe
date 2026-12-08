@@ -1,7 +1,7 @@
+
 import re
 import numpy as np
 
-from app.services.embedding_service import get_sentence_model
 from app.services.semantic_skill_matcher import (
     match_skill_pairs,
     SEMANTIC_CANDIDATE_THRESHOLD,
@@ -12,6 +12,9 @@ from app.services.experience_duration import (
 )
 from app.services.experience_relevance_evaluator import (
     evaluate_employment_relevance,
+)
+from app.services.project_relevance_evaluator import (
+    evaluate_project_relevance,
 )
 from app.services.weighted_experience import (
     calculate_weighted_relevant_experience,
@@ -137,44 +140,7 @@ def _extract_resume_sections(
         "projects": _get_text(resume_sections.get("projects")),
     }
 
-
-# =========================================
-# SEMANTIC SIMILARITY
-# =========================================
-
-def _semantic_similarity(
-    resume_section,
-    job_section,
-):
-    resume_section = _get_text(resume_section)
-    job_section = _get_text(job_section)
-
-    if not resume_section or not job_section:
-        return None
-
-    model = get_sentence_model()
-
-    embeddings = model.encode(
-        [
-            resume_section,
-            job_section,
-        ],
-        normalize_embeddings=True,
-        convert_to_numpy=True,
-    )
-
-    similarity = float(
-        np.dot(
-            embeddings[0],
-            embeddings[1],
-        )
-    )
-
-    return float(
-        np.clip(similarity, 0.0, 1.0)
-    )
-
-
+    
 # =========================================
 # SKILL MATCHING
 # =========================================
@@ -745,6 +711,9 @@ def calculate_job_match(
         resume_sections,
         experience_records=experience_records,
     )
+    print("\n========== EXTRACTED PROJECT TEXT ==========")
+    print(sections["projects"])
+    print("============================================\n")
 
     job_sections = _get_job_sections(job)
 
@@ -838,10 +807,20 @@ def calculate_job_match(
     # 3. PROJECT MATCHING
     # -------------------------------------
 
-    project_score = _semantic_similarity(
-        sections["projects"],
-        job_sections["projects"],
+    project_evaluation = evaluate_project_relevance(
+        resume_projects=sections["projects"],
+        job_title=job_sections["title"],
+        job_description=job_sections["experience"],
+        job_requirements=job_sections["skills"],
     )
+
+    project_score = project_evaluation["project_score"]
+
+    print("\n========== PROJECT EVALUATION RESULT ==========")
+    print("Project score:", project_evaluation["project_score"])
+    print("Total criteria:", project_evaluation["total_criteria"])
+    print("Evaluation details:", project_evaluation["evaluation_details"])
+    print("================================================\n")
 
     # -------------------------------------
     # 4. FINAL MATCH SCORE
@@ -978,6 +957,14 @@ def calculate_job_match(
             round(project_score * 100, 2)
             if project_score is not None
             else None
+        ),
+
+        "project_total_criteria": (
+            project_evaluation["total_criteria"]
+        ),
+
+        "project_evaluation_details": (
+            project_evaluation["evaluation_details"]
         ),
 
         "suggestions": suggestions,

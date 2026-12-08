@@ -1,121 +1,105 @@
 
-from pprint import pprint
+import json
 
-from app.services.resume_job_matching_service import match_resume_to_jobs
-
-
-# =========================================
-# TEST RESUME: PYTHON / DJANGO FRESHER
-# =========================================
-
-resume_sections = {
-    "skills": """
-        Python, Django, Django REST Framework,
-        FastAPI, REST APIs, PostgreSQL,
-        SQL, HTML, CSS, JavaScript,
-        React, Git, GitHub
-    """,
-
-    "experience": """
-        0-1 years of professional software development
-        experience. Entry-level developer with practical
-        project experience.
-    """,
-
-    "projects": """
-        1. HireSwipe Recruitment Platform:
-        Developed a recruitment platform using Python,
-        FastAPI, SQLAlchemy, PostgreSQL and React.
-        Implemented REST APIs, authentication,
-        candidate profiles, job posting and job matching.
-
-        2. Django Product Listing Application:
-        Developed a product listing web application
-        using Python and Django. Implemented product
-        management, database integration and backend
-        functionality.
-
-        3. REST API Development:
-        Built REST APIs using Python and FastAPI,
-        with PostgreSQL database integration.
-    """
-}
+from app.services.resume_parser import extract_resume_text
+from app.services.resume_job_matching_service import (
+    analyze_resume_and_recommend_jobs,
+)
 
 
-# =========================================
-# RESUME JOB MATCHING TEST
-# =========================================
+RESUME_PATH = (
+    r"C:\Users\User\Downloads\sample_python_backend_developer_resume.pdf"
+)
 
-def test_resume_job_matching():
 
-    results = match_resume_to_jobs(
-        resume_sections=resume_sections,
+def test_complete_resume_job_pipeline():
+
+    print("\n========== RESUME EXTRACTION ==========")
+
+    # Stage 1: Extract text from the resume.
+    resume_text = extract_resume_text(RESUME_PATH)
+
+    assert resume_text.strip(), "Resume text extraction failed."
+
+    print("Resume text extracted successfully.")
+    print("Extracted characters:", len(resume_text))
+
+    print("\n========== COMPLETE JOB MATCHING PIPELINE ==========")
+
+    # Stage 2: Run extraction, validation, retrieval and matching.
+    results = analyze_resume_and_recommend_jobs(
+        resume_text=resume_text,
         top_k=5,
         min_similarity=0.40,
     )
 
-    print("\n========== RESUME JOB MATCHING RESULTS ==========")
-
-    assert isinstance(results, list), "Results must be a list."
+    # Stage 3: Validate results.
+    assert isinstance(results, list), "Expected a list of results."
 
     if not results:
-        print("No relevant jobs retrieved.")
+        print("No jobs matched the retrieval criteria.")
         return
 
-    for index, result in enumerate(results, start=1):
+    assert all(
+        "match_percentage" in job for job in results
+    ), "Detailed match percentage missing."
 
-        print(f"\n{'=' * 55}")
-        print(f"RANK: {index}")
-        print(f"JOB: {result.get('job_title')}")
+    assert all(
+        "retrieval_similarity" in job for job in results
+    ), "Retrieval similarity missing."
 
-        print("\n--- MATCH SCORES ---")
+    # Stage 4: Verify final ranking.
+    scores = [
+        job["match_percentage"]
+        for job in results
+    ]
+
+    assert scores == sorted(scores, reverse=True), (
+        "Results are not sorted by detailed match percentage."
+    )
+
+    print("\n========== FINAL JOB RECOMMENDATIONS ==========")
+
+    for index, job in enumerate(results, start=1):
+
+        print(f"\nRank: {index}")
 
         print(
-            "Retrieval similarity:",
-            result.get("retrieval_similarity")
+            f"Job: {job.get('job_title')} | "
+            f"Domain: {job.get('job_domain')} | "
+            f"Retrieval similarity: {job.get('retrieval_similarity')}% | "
+            f"Detailed match: {job.get('match_percentage')}%"
         )
 
-        print(
-            "Detailed match:",
-            result.get("match_percentage")
-        )
-
-        print("\n--- COMPLETE MATCH BREAKDOWN ---")
-
-        # Display every field returned by calculate_job_match().
-        # This avoids assuming the names of individual score keys.
-        for key, value in result.items():
-
-            if key in {
+        # Exclude basic job information.
+        breakdown = {
+            key: value
+            for key, value in job.items()
+            if key not in {
+                "job_id",
+                "job_title",
+                "job_domain",
                 "job_description",
                 "job_requirements",
+                "experience_min",
+                "experience_max",
                 "retrieval_similarity",
                 "match_percentage",
-            }:
-                continue
+            }
+        }
 
-            print(f"\n{key}:")
-            pprint(value, sort_dicts=False)
-
-    # =====================================
-    # VERIFY FINAL RANKING
-    # =====================================
-
-    print("\n========== RANKING VALIDATION ==========")
-
-    for index in range(len(results) - 1):
-
-        current_score = results[index]["match_percentage"]
-        next_score = results[index + 1]["match_percentage"]
-
-        assert current_score >= next_score, (
-            "Jobs are not sorted by detailed match percentage."
+        # Print the entire breakdown on one physical line.
+        print(
+            "Detailed breakdown:",
+            json.dumps(
+                breakdown,
+                ensure_ascii=False,
+                default=str,
+            )
         )
 
-    print("Ranking validation passed.")
-
-    print("\nResume job matching test completed.")
+    print("\nAll integration checks passed.")
 
 
 if __name__ == "__main__":
-    test_resume_job_matching()
+    test_complete_resume_job_pipeline()

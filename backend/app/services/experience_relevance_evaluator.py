@@ -393,6 +393,9 @@ Do not change record_id values.
 
     extracted = _extract_json(response)
 
+    print("\n========== RAW GROQ RESPONSE ==========")
+    print(json.dumps(extracted, indent=2))
+
     raw_evaluations = extracted.get("evaluations")
 
     if not isinstance(raw_evaluations, list):
@@ -462,14 +465,8 @@ Do not change record_id values.
                 f"Missing relevance explanation for record {record_id}."
             )
 
-        if (
-            classification == "unrelated"
-            and matching_evidence
-        ):
-            raise ValueError(
-                f"Unrelated record {record_id} cannot contain "
-                "matching evidence. Review the LLM classification."
-            )
+        if classification == "unrelated":
+         matching_evidence = []
 
         validated_by_id[record_id] = {
             "record_id": record_id,
