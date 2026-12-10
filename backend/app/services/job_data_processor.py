@@ -79,10 +79,6 @@ def process_job_data(
             "education_requirements": clean_list(
                 job_data.education_requirements
             ),
-            "job_domain": (
-                normalize_text(job_data.job_domain)
-                if job_data.job_domain
-                else None
-            ),
+            
         }
     )

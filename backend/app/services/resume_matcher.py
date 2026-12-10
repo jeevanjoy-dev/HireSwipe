@@ -6,6 +6,9 @@ from app.services.semantic_skill_matcher import (
     match_skill_pairs,
     SEMANTIC_CANDIDATE_THRESHOLD,
 )
+from app.services.skill_extractor import (
+    extract_skill_evidence_from_resume,
+)
 from app.services.experience_duration import (
     calculate_employment_durations,
     calculate_unique_experience_months,
@@ -13,8 +16,8 @@ from app.services.experience_duration import (
 from app.services.experience_relevance_evaluator import (
     evaluate_employment_relevance,
 )
-from app.services.project_relevance_evaluator import (
-    evaluate_project_relevance,
+from app.services.applied_competency_evaluator import (
+    evaluate_applied_competency,
 )
 from app.services.weighted_experience import (
     calculate_weighted_relevant_experience,
@@ -27,7 +30,7 @@ from app.services.weighted_experience import (
 
 SKILL_WEIGHT = 0.40
 EXPERIENCE_WEIGHT = 0.30
-PROJECT_WEIGHT = 0.30
+COMPETENCY_WEIGHT = 0.30
 
 
 # =========================================
@@ -133,14 +136,39 @@ def _extract_resume_sections(
     if not isinstance(experience_records, list):
         experience_records = []
 
+    # Pass every extracted resume section to the applied competency
+    # evaluator. Practical evidence may appear in work history,
+    # projects, education, achievements, publications, or other
+    # sections, regardless of the heading used in the resume.
+    #
+    # Keep structured experience_records separate: these records are
+    # used by the employment evaluator for dates and duration and are
+    # not the original resume text used for competency evidence.
+
+    applied_evidence = {}
+
+    for section_name, section_content in resume_sections.items():
+
+        if section_name == "experience_records":
+            continue
+
+        section_text = _get_text(section_content)
+
+        if section_text:
+            applied_evidence[str(section_name)] = section_text
+
     return {
         "skills": _get_text(resume_sections.get("skills")),
         "experience": _get_text(resume_sections.get("experience")),
         "experience_records": experience_records,
-        "projects": _get_text(resume_sections.get("projects")),
+        "projects": applied_evidence.get("projects", ""),
+        "achievements": applied_evidence.get("achievements", ""),
+        "education": applied_evidence.get("education", ""),
+        "publications": applied_evidence.get("publications", ""),
+        "applied_evidence": applied_evidence,
     }
 
-    
+
 # =========================================
 # SKILL MATCHING
 # =========================================
@@ -203,6 +231,7 @@ def _semantic_skill_matching(
     ]
 
     for job_index, job_skill in enumerate(job_skills):
+
         for resume_index, resume_skill in enumerate(resume_skills):
 
             if job_index in used_job_indices:
@@ -212,6 +241,7 @@ def _semantic_skill_matching(
                 continue
 
             if job_canonical[job_index] == resume_canonical[resume_index]:
+
                 selected_matches.append({
                     "job_index": job_index,
                     "resume_index": resume_index,
@@ -395,6 +425,53 @@ def _semantic_skill_matching(
         "skill_score": skill_score,
         "match_details": match_details,
     }
+
+
+# =========================================
+# WHOLE-RESUME SKILL EVIDENCE
+# =========================================
+
+def _prepare_validated_skill_evidence(
+    resume_sections,
+    applied_evidence,
+    validated_skill_evidence=None,
+):
+    """
+    Extract validated skills from the complete resume.
+
+    The whole-resume extractor identifies both:
+    - Explicitly listed skills.
+    - Skills demonstrated through practical activities.
+
+    Existing validated skill evidence is used as a fallback
+    if the new extraction produces no results.
+    """
+
+    # Prefer the complete resume sections.
+    if isinstance(resume_sections, dict) and resume_sections:
+
+        extracted_evidence = extract_skill_evidence_from_resume(
+            resume_sections
+        )
+
+        if extracted_evidence:
+            return extracted_evidence
+
+    # Fallback: use applied evidence if it contains resume sections.
+    if isinstance(applied_evidence, dict) and applied_evidence:
+
+        extracted_evidence = extract_skill_evidence_from_resume(
+            applied_evidence
+        )
+
+        if extracted_evidence:
+            return extracted_evidence
+
+    # Preserve the existing validated skills as a fallback.
+    if validated_skill_evidence is not None:
+        return validated_skill_evidence
+
+    return []
 
 
 # =========================================
@@ -700,7 +777,7 @@ def calculate_job_match(
     Matching:
         Skills: 40%
         Experience: 30%
-        Projects: 30%
+        Applied Competency: 30%
 
     Experience:
         Structured employment relevance and duration,
@@ -711,13 +788,25 @@ def calculate_job_match(
         resume_sections,
         experience_records=experience_records,
     )
-    print("\n========== EXTRACTED PROJECT TEXT ==========")
-    print(sections["projects"])
-    print("============================================\n")
+
+    print("\n========== APPLIED EVIDENCE SECTIONS ==========")
+
+    for evidence_name, evidence_text in sections["applied_evidence"].items():
+
+        if evidence_text:
+            print(f"\n--- {evidence_name.upper()} ---")
+            print(evidence_text)
+
+    print("===============================================\n")
 
     job_sections = _get_job_sections(job)
 
-    if not any(sections.values()):
+    if not any([
+        sections["skills"],
+        sections["experience"],
+        sections["experience_records"],
+        sections["applied_evidence"],
+    ]):
         raise ValueError(
             "Resume sections cannot all be empty."
         )
@@ -735,6 +824,43 @@ def calculate_job_match(
     # 1. TECHNICAL SKILL MATCHING
     # -------------------------------------
 
+    validated_skill_evidence = _prepare_validated_skill_evidence(
+        resume_sections=resume_sections,
+        applied_evidence=sections["applied_evidence"],
+        validated_skill_evidence=validated_skill_evidence,
+    )
+    
+    print("\n========== WHOLE RESUME SKILL EXTRACTION ==========")
+
+    print("Result type:", type(validated_skill_evidence).__name__)
+
+    if isinstance(validated_skill_evidence, dict):
+
+        supported_skills = validated_skill_evidence.get(
+            "supported_skills", []
+        )
+
+        print("Total supported skills:", len(supported_skills))
+
+        for item in supported_skills:
+
+            if isinstance(item, dict):
+                print(
+                    f"Skill: {item.get('skill')} | "
+                    f"Section: {item.get('source_section')} | "
+                    f"Evidence: {item.get('evidence')}"
+                )
+            else:
+                print("Supported skill:", item)
+
+        print("\nUnsupported skills:")
+        print(validated_skill_evidence.get("unsupported_skills", []))
+
+    else:
+        print("Unexpected result:", repr(validated_skill_evidence))
+
+    print("===================================================")
+        
     resume_skills = _get_validated_resume_skills(
         validated_skill_evidence
     )
@@ -804,23 +930,26 @@ def calculate_job_match(
     )
 
     # -------------------------------------
-    # 3. PROJECT MATCHING
+    # 3. APPLIED COMPETENCY EVALUATION
     # -------------------------------------
 
-    project_evaluation = evaluate_project_relevance(
-        resume_projects=sections["projects"],
+    competency_evaluation = evaluate_applied_competency(
+        resume_evidence=sections["applied_evidence"],
         job_title=job_sections["title"],
         job_description=job_sections["experience"],
         job_requirements=job_sections["skills"],
     )
 
-    project_score = project_evaluation["project_score"]
+    competency_score = competency_evaluation.get(
+        "competency_score"
+    )
 
-    print("\n========== PROJECT EVALUATION RESULT ==========")
-    print("Project score:", project_evaluation["project_score"])
-    print("Total criteria:", project_evaluation["total_criteria"])
-    print("Evaluation details:", project_evaluation["evaluation_details"])
-    print("================================================\n")
+    print("\n========== APPLIED COMPETENCY EVALUATION ==========")
+    print("Competency status:", competency_evaluation.get("status"))
+    print("Competency score:", competency_score)
+    print("Total criteria:", competency_evaluation.get("total_criteria", 0))
+    print("Evaluation details:", competency_evaluation.get("evaluation_details", []))
+    print("====================================================\n")
 
     # -------------------------------------
     # 4. FINAL MATCH SCORE
@@ -836,8 +965,8 @@ def calculate_job_match(
             EXPERIENCE_WEIGHT,
         ),
         (
-            project_score,
-            PROJECT_WEIGHT,
+            competency_score,
+            COMPETENCY_WEIGHT,
         ),
     ])
 
@@ -871,14 +1000,14 @@ def calculate_job_match(
         )
 
     if (
-        project_score is not None
-        and project_score < 0.50
+        competency_score is not None
+        and competency_score < 0.50
     ):
 
         suggestions.append(
-            "Consider adding more details about your "
-            "projects, your contributions, and the "
-            "technologies you used."
+            "Consider adding practical evidence such as projects, "
+            "academic work, achievements, research, or publications "
+            "that demonstrate capabilities relevant to this role."
         )
 
     if not suggestions:
@@ -953,18 +1082,20 @@ def calculate_job_match(
         # Full object used by the integration test.
         "experience_details": experience_details,
 
-        "project_score": (
-            round(project_score * 100, 2)
-            if project_score is not None
+        "competency_score": (
+            round(competency_score * 100, 2)
+            if competency_score is not None
             else None
         ),
 
-        "project_total_criteria": (
-            project_evaluation["total_criteria"]
+        "competency_status": competency_evaluation.get("status"),
+
+        "competency_total_criteria": (
+            competency_evaluation.get("total_criteria", 0)
         ),
 
-        "project_evaluation_details": (
-            project_evaluation["evaluation_details"]
+        "competency_evaluation_details": (
+            competency_evaluation.get("evaluation_details", [])
         ),
 
         "suggestions": suggestions,
@@ -991,6 +1122,17 @@ def rank_jobs(
     results = []
 
     job_skills_by_job = job_skills_by_job or {}
+
+    # Extract whole-resume skills once before evaluating multiple jobs.
+    # This avoids repeating the Groq extraction request for every job.
+
+    resume_sections_data = _extract_resume_sections(resume_sections)
+
+    validated_skill_evidence = _prepare_validated_skill_evidence(
+        resume_sections=resume_sections,
+        applied_evidence=resume_sections_data["applied_evidence"],
+        validated_skill_evidence=validated_skill_evidence,
+    )
 
     for job in jobs:
 

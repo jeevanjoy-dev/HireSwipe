@@ -30,7 +30,6 @@ class JobExtractionResult(BaseModel):
 
     technologies: list[str] = Field(default_factory=list)
 
-    job_domain: str | None = None
 
     education_requirements: list[str] = Field(default_factory=list)
 
@@ -381,7 +380,6 @@ Return only valid JSON with these exact keys:
     "preferred_skills": [],
     "responsibilities": [],
     "technologies": [],
-    "job_domain": null,
     "education_requirements": [],
     "experience_min": null,
     "experience_max": null,

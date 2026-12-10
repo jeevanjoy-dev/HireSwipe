@@ -8,7 +8,7 @@ from app.services.resume_job_matching_service import (
 
 
 RESUME_PATH = (
-    r"C:\Users\User\Downloads\sample_python_backend_developer_resume.pdf"
+    r"C:\Users\User\Downloads\sample_hr_executive_resume_2_years.pdf"
 )
 
 
@@ -30,7 +30,7 @@ def test_complete_resume_job_pipeline():
     results = analyze_resume_and_recommend_jobs(
         resume_text=resume_text,
         top_k=5,
-        min_similarity=0.40,
+        min_similarity=0.50,
     )
 
     # Stage 3: Validate results.
@@ -66,7 +66,6 @@ def test_complete_resume_job_pipeline():
 
         print(
             f"Job: {job.get('job_title')} | "
-            f"Domain: {job.get('job_domain')} | "
             f"Retrieval similarity: {job.get('retrieval_similarity')}% | "
             f"Detailed match: {job.get('match_percentage')}%"
         )
@@ -78,7 +77,6 @@ def test_complete_resume_job_pipeline():
             if key not in {
                 "job_id",
                 "job_title",
-                "job_domain",
                 "job_description",
                 "job_requirements",
                 "experience_min",

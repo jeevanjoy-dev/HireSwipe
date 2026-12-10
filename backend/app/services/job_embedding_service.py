@@ -11,7 +11,6 @@ def prepare_job_embedding_text(
 
     sections = [
         f"Job Title: {title}",
-        f"Job Domain: {job.job_domain or ''}",
         f"Required Skills: {', '.join(job.required_skills)}",
         f"Preferred Skills: {', '.join(job.preferred_skills)}",
         f"Responsibilities: {' '.join(job.responsibilities)}",

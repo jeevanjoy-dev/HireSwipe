@@ -10,66 +10,121 @@ from app.services.embedding_service import get_sentence_model
 JOB_COLLECTION = [
     {
         "id": 1,
-        "title": "Python Backend Developer",
+        "title": "Digital Marketing Specialist",
         "description": (
-            "Develop backend applications using Python, Django, "
-            "FastAPI, REST APIs and PostgreSQL. Work with databases "
-            "and build scalable backend services."
+            "Plan and execute digital marketing campaigns across "
+            "social media, search engines and email. Analyze campaign "
+            "performance, optimize audience targeting and improve "
+            "customer engagement and conversion rates."
         ),
-        "requirements": ["Python", "Django", "FastAPI", "PostgreSQL"],
-        "job_domain": "Backend Development",
-        "experience_min": 2,
-        "experience_max": None,
-    },
-    {
-        "id": 2,
-        "title": "AI/ML Engineer",
-        "description": (
-            "Develop machine learning models using Python, "
-            "Scikit-learn, TensorFlow and PyTorch. Work on data "
-            "preprocessing, model training and evaluation."
-        ),
-        "requirements": ["Python", "Machine Learning", "TensorFlow", "PyTorch"],
-        "job_domain": "AI/ML",
-        "experience_min": 1,
-        "experience_max": None,
-    },
-    {
-        "id": 3,
-        "title": "Frontend React Developer",
-        "description": (
-            "Build responsive user interfaces using React, "
-            "JavaScript, HTML, CSS and Next.js."
-        ),
-        "requirements": ["React", "JavaScript", "HTML", "CSS"],
-        "job_domain": "Frontend Development",
+        "requirements": [
+            "Digital Marketing",
+            "SEO",
+            "Social Media Marketing",
+            "Google Analytics",
+            "Campaign Management",
+        ],
         "experience_min": 1,
         "experience_max": 3,
     },
     {
-        "id": 4,
-        "title": "Data Engineer",
+        "id": 2,
+        "title": "Human Resources Executive",
         "description": (
-            "Build data pipelines using Python, SQL, PostgreSQL, "
-            "Apache Spark and ETL processes."
+            "Manage recruitment activities, screen candidates, "
+            "coordinate interviews and support employee onboarding. "
+            "Maintain employee records and assist with HR policies "
+            "and employee engagement initiatives."
         ),
-        "requirements": ["Python", "SQL", "PostgreSQL", "Apache Spark"],
-        "job_domain": "Data Engineering",
+        "requirements": [
+            "Recruitment",
+            "Candidate Screening",
+            "Interview Coordination",
+            "Employee Onboarding",
+            "HR Management",
+        ],
+        "experience_min": 1,
+        "experience_max": 3,
+    },
+    {
+        "id": 3,
+        "title": "Financial Analyst",
+        "description": (
+            "Analyze financial statements, prepare financial reports, "
+            "develop budgets and forecasts, monitor financial "
+            "performance and support data-driven business decisions."
+        ),
+        "requirements": [
+            "Financial Analysis",
+            "Financial Reporting",
+            "Budgeting",
+            "Financial Forecasting",
+            "Excel",
+        ],
         "experience_min": 2,
         "experience_max": 4,
     },
     {
-        "id": 5,
-        "title": "Django Full Stack Developer",
+        "id": 4,
+        "title": "Graphic Designer",
         "description": (
-            "Develop full stack web applications using Python, "
-            "Django, Django REST Framework, React and PostgreSQL."
+            "Create visual designs for digital and print media. "
+            "Develop brand identities, marketing materials and "
+            "creative layouts while maintaining visual consistency "
+            "and meeting design requirements."
         ),
-        "requirements": ["Python", "Django", "React", "PostgreSQL"],
-        "job_domain": "Full Stack Development",
-        "experience_min": 0,
-        "experience_max": 2,
+        "requirements": [
+            "Graphic Design",
+            "Adobe Photoshop",
+            "Adobe Illustrator",
+            "Brand Identity",
+            "Visual Communication",
+        ],
+        "experience_min": 1,
+        "experience_max": 3,
     },
+    {
+        "id": 5,
+        "title": "Operations Manager",
+        "description": (
+            "Oversee daily business operations, coordinate teams, "
+            "improve operational processes, monitor performance "
+            "metrics and identify opportunities to improve "
+            "efficiency, productivity and resource utilization."
+        ),
+        "requirements": [
+            "Operations Management",
+            "Process Improvement",
+            "Team Coordination",
+            "Performance Monitoring",
+            "Resource Planning",
+        ],
+        "experience_min": 3,
+        "experience_max": 5,
+    },
+
+       {
+        "id": 6,
+        "title": "HR Executive",
+        "description": (
+            "Manage end-to-end recruitment activities, screen resumes, "
+            "coordinate interviews, conduct initial candidate assessments, "
+            "handle employee onboarding and maintain employee records. "
+            "Support HR operations, employee engagement, performance "
+            "management and implementation of HR policies."
+        ),
+        "requirements": [
+            "Recruitment and Talent Acquisition",
+            "Resume Screening",
+            "Interview Coordination",
+            "Employee Onboarding",
+            "HR Operations",
+            "Communication Skills",
+            "MS Excel",
+        ],
+        "experience_min": 1,
+        "experience_max": 3,
+    }
 ]
 
 
@@ -79,8 +134,7 @@ def prepare_job_text(job: dict) -> str:
     return (
         f"Job Title: {job['title']}\n"
         f"Description: {job['description']}\n"
-        f"Requirements: {', '.join(job['requirements'])}\n"
-        f"Job Domain: {job['job_domain']}"
+        f"Requirements: {', '.join(job['requirements'])}"
     )
 
 
@@ -104,18 +158,19 @@ def build_job_embeddings() -> np.ndarray:
     return embeddings
 
 
-
 def retrieve_jobs(
     query: str,
     top_k: int = 5,
     candidate_experience: int | None = None,
-    job_domain: str | None = None,
-    min_similarity: float = 0.40,
+    min_similarity: float = 0.50,
 ) -> list[dict]:
     """
     Retrieve jobs using semantic similarity,
-    experience filtering, job-domain filtering,
-    and minimum similarity threshold.
+    experience filtering, and minimum similarity threshold.
+
+    Domain-independent retrieval:
+    Jobs are ranked based on semantic similarity between
+    the candidate query and job information.
     """
 
     if not query or not query.strip():
@@ -143,12 +198,11 @@ def retrieve_jobs(
     # Reuse cached job embeddings
     job_embeddings = build_job_embeddings()
 
-    # Apply eligibility filters
+    # Apply experience eligibility filter
     eligible_indices = []
 
     for index, job in enumerate(JOB_COLLECTION):
 
-        # Experience filter
         if candidate_experience is not None:
 
             minimum = job.get("experience_min")
@@ -158,13 +212,6 @@ def retrieve_jobs(
                 continue
 
             if maximum is not None and candidate_experience > maximum:
-                continue
-
-        # Job-domain filter
-        if job_domain:
-            job_category = job.get("job_domain", "")
-
-            if job_category.casefold() != job_domain.strip().casefold():
                 continue
 
         eligible_indices.append(index)

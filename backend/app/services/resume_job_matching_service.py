@@ -1,3 +1,4 @@
+
 from types import SimpleNamespace
 
 from app.services.llm_resume_extractor import extract_resume_information
@@ -93,7 +94,6 @@ def _adapt_retrieved_job(job):
         requirements=job.get("requirements", []),
         experience_min=job.get("experience_min"),
         experience_max=job.get("experience_max"),
-        job_domain=job.get("job_domain"),
     )
 
 
@@ -106,17 +106,13 @@ def match_resume_to_jobs(
     validated_skill_evidence=None,
     experience_records=None,
     top_k=5,
-    job_domain=None,
-    min_similarity=0.45,
+    min_similarity=0.50,
     candidate_experience=None,
 ):
     """
-    Retrieve relevant jobs using semantic similarity
-    and rank them using the existing detailed resume
-    matching algorithm.
-
-    Retrieval similarity and detailed match percentage
-    are returned separately.
+    Retrieve relevant jobs using domain-independent
+    semantic similarity and rank them using the existing
+    detailed resume matching algorithm.
     """
 
     # -------------------------------------
@@ -135,7 +131,6 @@ def match_resume_to_jobs(
         query=query,
         top_k=top_k,
         candidate_experience=candidate_experience,
-        job_domain=job_domain,
         min_similarity=min_similarity,
     )
 
@@ -158,13 +153,10 @@ def match_resume_to_jobs(
 
     for retrieved_job in retrieved_jobs:
 
-        # Convert dictionary into a compatible object.
         job_object = _adapt_retrieved_job(
             retrieved_job
         )
 
-        # Pass the original requirements list to
-        # the existing skill-matching algorithm.
         job_requirements = retrieved_job.get(
             "requirements",
             [],
@@ -185,7 +177,6 @@ def match_resume_to_jobs(
         results.append({
             "job_id": retrieved_job.get("id"),
             "job_title": retrieved_job.get("title"),
-            "job_domain": retrieved_job.get("job_domain"),
             "job_description": retrieved_job.get("description"),
             "job_requirements": job_requirements,
             "experience_min": retrieved_job.get("experience_min"),
@@ -212,11 +203,15 @@ def match_resume_to_jobs(
 
     return results
 
+
+# =========================================
+# COMPLETE RESUME ANALYSIS PIPELINE
+# =========================================
+
 def analyze_resume_and_recommend_jobs(
     resume_text,
     top_k=5,
-    job_domain=None,
-    min_similarity=0.45,
+    min_similarity=0.50,
     candidate_experience=None,
 ):
     """
@@ -248,7 +243,6 @@ def analyze_resume_and_recommend_jobs(
         validated_skill_evidence=resume_information["validation_results"],
         experience_records=resume_information["experience_records"],
         top_k=top_k,
-        job_domain=job_domain,
         min_similarity=min_similarity,
         candidate_experience=candidate_experience,
     )

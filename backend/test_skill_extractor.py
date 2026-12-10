@@ -1,43 +1,30 @@
+from app.services.skill_extractor import (
+    extract_skill_evidence_from_resume
+)
 
-from app.services.skill_extractor import extract_skills
+resume_sections = {
+    "summary": (
+        "Human Resources Executive with 2 years of experience "
+        "supporting recruitment and employee administration."
+    ),
+    "skills": (
+        "Talent Acquisition Support, Applicant Evaluation, "
+        "Microsoft Excel, HRMS Data Entry."
+    ),
+    "experience": (
+        "Reviewed incoming applications and shortlisted candidates "
+        "against role requirements. Coordinated interview calendars "
+        "and confirmed availability with applicants. Supported "
+        "joining formalities by collecting documents and coordinating "
+        "induction schedules. Updated employee records and tracked "
+        "attendance and leave information."
+    ),
+    "education": (
+        "Bachelor of Business Administration."
+    ),
+}
 
+results = extract_skill_evidence_from_resume(resume_sections)
 
-def test_skill_extractor():
-    sample_resume = """
-    Python developer with experience in Python, Django, FastAPI,
-    React, JavaScript, PostgreSQL, MySQL and REST APIs.
-
-    Developed a recruitment platform using FastAPI and React.
-    Worked with SQLAlchemy, Git, Docker and machine learning.
-    """
-
-    skills = extract_skills(sample_resume)
-
-    print("\n========== SKILL EXTRACTION TEST ==========")
-    print("Extracted skills:")
-
-    for skill in skills:
-        print(f"- {skill}")
-
-    print("\nTotal skills found:", len(skills))
-
-    expected_skills = [
-        "Python",
-        "Django",
-        "FastAPI",
-        "React",
-        "PostgreSQL",
-    ]
-
-    print("\n========== VALIDATION ==========")
-
-    for skill in expected_skills:
-        found = any(
-            skill.lower() == str(item).lower()
-            for item in skills
-        )
-        print(f"{skill}: {'FOUND' if found else 'NOT FOUND'}")
-
-
-if __name__ == "__main__":
-    test_skill_extractor()
+for item in results:
+    print(item)

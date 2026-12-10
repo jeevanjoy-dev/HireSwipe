@@ -11,7 +11,7 @@ load_dotenv()
 
 MODEL_NAME = os.getenv(
     "GROQ_MODEL",
-    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
 )
 
 
@@ -130,3 +130,7 @@ def generate_response(
         )
 
     return content.strip()
+
+
+
+
