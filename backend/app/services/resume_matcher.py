@@ -1,24 +1,23 @@
 
+import json
 import re
 import numpy as np
 
-from app.services.semantic_skill_matcher import (
-    match_skill_pairs,
-    SEMANTIC_CANDIDATE_THRESHOLD,
-)
-from app.services.skill_extractor import (
-    extract_skill_evidence_from_resume,
-)
+from app.services.llm_service import generate_response
+
 from app.services.experience_duration import (
     calculate_employment_durations,
     calculate_unique_experience_months,
 )
+
 from app.services.experience_relevance_evaluator import (
     evaluate_employment_relevance,
 )
+
 from app.services.applied_competency_evaluator import (
     evaluate_applied_competency,
 )
+
 from app.services.weighted_experience import (
     calculate_weighted_relevant_experience,
 )
@@ -60,7 +59,16 @@ def _get_text(value):
         return ""
 
     if isinstance(value, (list, tuple, set)):
-        return " ".join(str(item) for item in value)
+        return " ".join(
+            _get_text(item)
+            for item in value
+        )
+
+    if isinstance(value, dict):
+        return " ".join(
+            _get_text(item)
+            for item in value.values()
+        )
 
     return str(value).strip()
 
@@ -75,6 +83,7 @@ def _normalize_skills(skills):
     normalized = {}
 
     for skill in skills:
+
         if isinstance(skill, dict):
             skill = skill.get("skill")
 
@@ -136,14 +145,8 @@ def _extract_resume_sections(
     if not isinstance(experience_records, list):
         experience_records = []
 
-    # Pass every extracted resume section to the applied competency
-    # evaluator. Practical evidence may appear in work history,
-    # projects, education, achievements, publications, or other
-    # sections, regardless of the heading used in the resume.
-    #
-    # Keep structured experience_records separate: these records are
-    # used by the employment evaluator for dates and duration and are
-    # not the original resume text used for competency evidence.
+    # Pass every extracted resume section to the applied
+    # competency evaluator.
 
     applied_evidence = {}
 
@@ -170,31 +173,85 @@ def _extract_resume_sections(
 
 
 # =========================================
-# SKILL MATCHING
+# VALIDATED RESUME SKILL EVIDENCE
 # =========================================
 
-def _semantic_skill_matching(
-    resume_skills,
-    job_skills,
+def _get_validated_resume_skills(validated_skill_evidence):
+    """
+    Accept the flat evidence list returned by skill_extractor.py.
+
+    Only skills with status='supported' are included.
+    Supporting evidence and source sections are preserved.
+    """
+
+    if not isinstance(validated_skill_evidence, list):
+        return []
+
+    supported_skills = []
+    seen = set()
+
+    for item in validated_skill_evidence:
+
+        if not isinstance(item, dict):
+            continue
+
+        skill = item.get("skill")
+        status = (
+            item.get("status")
+            or item.get("validation_status")
+        )
+
+        if not skill or status != "supported":
+            continue
+
+        skill_name = str(skill).strip()
+
+        if not skill_name:
+            continue
+
+        key = skill_name.casefold()
+
+        if key in seen:
+            continue
+
+        seen.add(key)
+
+        supported_skills.append({
+            "skill": skill_name,
+            "source_section": item.get("source_section", ""),
+            "evidence": item.get("evidence", ""),
+            "status": "supported",
+        })
+
+    return supported_skills
+
+
+# =========================================
+# LLM SKILL EVALUATION
+# =========================================
+
+def _evaluate_skills_with_llm(
+    validated_skill_evidence,
+    job_requirements,
 ):
     """
-    Matching priority:
-      1. Exact and explicitly defined alias matches.
-      2. Sentence Transformer candidate retrieval.
-      3. LLM relationship classification.
-      4. One-to-one assignment.
+    Evaluate candidate skills against job requirements using Groq.
 
-    Credits:
-      exact / equivalent: 1.0
-      strongly_related: 0.75
-      partially_related: 0.5
-      unrelated: 0.0
+    One LLM call per job.
+
+    The LLM evaluates individual technical requirements.
+    Python calculates the final skill score using fixed credits.
+
+    Relationship credits:
+        equivalent: 1.0
+        strongly_related: 0.75
+        partially_related: 0.5
+        unrelated: 0.0
     """
 
-    resume_skills = list(resume_skills.values())
-    job_skills = list(job_skills.values())
+    job_requirements = _get_text(job_requirements)
 
-    if not job_skills:
+    if not job_requirements.strip():
         return {
             "matched_skills": [],
             "strongly_related_skills": [],
@@ -204,218 +261,434 @@ def _semantic_skill_matching(
             "match_details": [],
         }
 
-    if not resume_skills:
+    if not validated_skill_evidence:
         return {
             "matched_skills": [],
             "strongly_related_skills": [],
             "partially_matched_skills": [],
-            "missing_skills": job_skills,
+            "missing_skills": [],
             "skill_score": 0.0,
             "match_details": [],
         }
 
-    used_resume_indices = set()
-    used_job_indices = set()
-    selected_matches = []
-
-    # Exact and alias matching.
-
-    resume_canonical = [
-        _canonical_skill(skill)
-        for skill in resume_skills
-    ]
-
-    job_canonical = [
-        _canonical_skill(skill)
-        for skill in job_skills
-    ]
-
-    for job_index, job_skill in enumerate(job_skills):
-
-        for resume_index, resume_skill in enumerate(resume_skills):
-
-            if job_index in used_job_indices:
-                continue
-
-            if resume_index in used_resume_indices:
-                continue
-
-            if job_canonical[job_index] == resume_canonical[resume_index]:
-
-                selected_matches.append({
-                    "job_index": job_index,
-                    "resume_index": resume_index,
-                    "job_skill": job_skill,
-                    "resume_skill": resume_skill,
-                    "similarity": 1.0,
-                    "relationship": "exact",
-                    "credit": 1.0,
-                    "match_type": "exact_or_alias",
-                })
-
-                used_job_indices.add(job_index)
-                used_resume_indices.add(resume_index)
-                break
-
-    # Retrieve and classify remaining skill pairs.
-
-    remaining_job_indices = [
-        index
-        for index in range(len(job_skills))
-        if index not in used_job_indices
-    ]
-
-    remaining_resume_indices = [
-        index
-        for index in range(len(resume_skills))
-        if index not in used_resume_indices
-    ]
-
-    if remaining_job_indices and remaining_resume_indices:
-
-        remaining_job_skills = [
-            job_skills[index]
-            for index in remaining_job_indices
-        ]
-
-        remaining_resume_skills = [
-            resume_skills[index]
-            for index in remaining_resume_indices
-        ]
-
-        semantic_result = match_skill_pairs(
-            resume_skills=remaining_resume_skills,
-            job_skills=remaining_job_skills,
-        )
-
-        credit_by_relationship = {
-            "equivalent": 1.0,
-            "strongly_related": 0.75,
-            "partially_related": 0.5,
-            "unrelated": 0.0,
-        }
-
-        candidate_matches = []
-
-        for decision in semantic_result.get("decisions", []):
-
-            relationship = decision.get("relationship")
-
-            credit = credit_by_relationship.get(
-                relationship,
-                0.0,
-            )
-
-            if credit <= 0.0:
-                continue
-
-            local_job_index = next(
-                (
-                    index
-                    for index, skill in enumerate(remaining_job_skills)
-                    if skill == decision.get("job_skill")
-                ),
-                None,
-            )
-
-            local_resume_index = next(
-                (
-                    index
-                    for index, skill in enumerate(remaining_resume_skills)
-                    if skill == decision.get("resume_skill")
-                ),
-                None,
-            )
-
-            if (
-                local_job_index is None
-                or local_resume_index is None
-            ):
-                continue
-
-            candidate_matches.append({
-                "job_index": remaining_job_indices[local_job_index],
-                "resume_index": remaining_resume_indices[local_resume_index],
-                "job_skill": decision["job_skill"],
-                "resume_skill": decision["resume_skill"],
-                "similarity": float(
-                    decision.get("similarity", 0.0)
-                ),
-                "relationship": relationship,
-                "credit": credit,
-                "match_type": "semantic",
-                "explanation": decision.get("explanation", ""),
-            })
-
-        candidate_matches.sort(
-            key=lambda item: (
-                item["credit"],
-                item["similarity"],
-            ),
-            reverse=True,
-        )
-
-        # Enforce one-to-one matching.
-
-        for match in candidate_matches:
-
-            job_index = match["job_index"]
-            resume_index = match["resume_index"]
-
-            if job_index in used_job_indices:
-                continue
-
-            if resume_index in used_resume_indices:
-                continue
-
-            used_job_indices.add(job_index)
-            used_resume_indices.add(resume_index)
-
-            selected_matches.append(match)
-
-    matched_skills = [
-        match["job_skill"]
-        for match in selected_matches
-        if match["credit"] == 1.0
-    ]
-
-    strongly_related_skills = [
-        match["job_skill"]
-        for match in selected_matches
-        if match["credit"] == 0.75
-    ]
-
-    partially_matched_skills = [
-        match["job_skill"]
-        for match in selected_matches
-        if match["credit"] == 0.5
-    ]
-
-    missing_skills = [
-        job_skills[index]
-        for index in range(len(job_skills))
-        if index not in used_job_indices
-    ]
-
-    total_credit = sum(
-        match["credit"]
-        for match in selected_matches
+    supported_skills = _get_validated_resume_skills(
+        validated_skill_evidence
     )
 
-    skill_score = total_credit / len(job_skills)
-
-    match_details = [
-        {
-            "job_skill": match["job_skill"],
-            "resume_skill": match["resume_skill"],
-            "similarity": round(match["similarity"], 4),
-            "match_type": match["match_type"],
-            "relationship": match["relationship"],
-            "credit": match["credit"],
-            "explanation": match.get("explanation", ""),
+    if not supported_skills:
+        return {
+            "matched_skills": [],
+            "strongly_related_skills": [],
+            "partially_matched_skills": [],
+            "missing_skills": [],
+            "skill_score": 0.0,
+            "match_details": [],
         }
-        for match in selected_matches
-    ]
+
+ 
+    prompt = """
+    You are an intelligent, evidence-based resume-to-job skill
+    evaluation system used in a professional recruitment platform.
+
+    Your task is to evaluate how well a candidate's demonstrated
+    skills match the skills and competencies required by a job.
+
+    This system must work with ANY type of resume and ANY type of job,
+    regardless of industry, profession, seniority, or domain.
+
+    The evaluation must cover ALL categories of skills, including
+    but not limited to:
+
+    - Technical skills
+    - Programming languages and frameworks
+    - Software tools and applications
+    - Communication skills
+    - Interpersonal skills
+    - Leadership and management skills
+    - Problem-solving and analytical skills
+    - Organizational and administrative skills
+    - Creative and design skills
+    - Sales and marketing skills
+    - Business and financial skills
+    - Research and academic skills
+    - Operational and practical skills
+    - Industry-specific skills
+    - Languages and language proficiency
+    - Other professional or transferable skills
+
+    Do not prioritize technical skills over other skill categories.
+
+    ==================================================
+    INPUT INFORMATION
+    ==================================================
+
+    You will receive:
+
+    1. JOB REQUIREMENTS:
+    The skills, competencies, qualifications, and responsibilities
+    expected from the candidate.
+
+    2. CANDIDATE SKILL EVIDENCE:
+    A list of skills already extracted and validated from the
+    candidate's resume.
+
+    Each skill may include:
+    - Skill name
+    - Supporting evidence
+    - Original resume section
+
+    The candidate skills have already undergone evidence validation.
+
+    Do not invent additional candidate skills.
+    Do not assume that the candidate possesses a skill unless
+    it appears in the supplied validated skill evidence.
+
+    ==================================================
+    STAGE 1: IDENTIFY JOB SKILL REQUIREMENTS
+    ==================================================
+
+    Analyse the complete job requirements and identify every
+    distinct skill or competency that is relevant to performing
+    the job.
+
+    Consider skills mentioned in:
+
+    - Explicit skill lists
+    - Required qualifications
+    - Job responsibilities
+    - Role expectations
+    - Descriptions of expected work activities
+    - Management and leadership expectations
+    - Communication and interpersonal expectations
+    - Technical and non-technical responsibilities
+
+    Important rules:
+
+    1. A job requirement may contain multiple skills.
+    Identify them individually.
+
+    2. Job requirements may be written as paragraphs, bullet points,
+    short phrases, or complete sentences.
+
+    3. Identify both explicit skills and clearly implied skills
+    that are directly necessary to perform a stated responsibility.
+
+    4. Do not infer unrelated or unnecessary skills.
+
+    5. Do not classify an entire responsibility as a skill when
+    it contains multiple distinct competencies.
+
+    6. Avoid duplicate requirements when the same skill is
+    mentioned multiple times.
+
+    7. Preserve the original meaning of each identified skill.
+
+    8. Do not restrict skill identification to technical skills.
+
+    ==================================================
+    STAGE 2: EVALUATE CANDIDATE SKILLS
+    ==================================================
+
+    Compare every identified job skill requirement against
+    the candidate's validated skills and supporting evidence.
+
+    Evaluate the actual demonstrated capability, not merely
+    similarity between skill names.
+
+    Consider:
+
+    - Exact skill matches
+    - Equivalent terminology
+    - Common alternative names
+    - Closely related professional competencies
+    - Transferable skills
+    - Context and application of the skill
+    - Supporting evidence from the resume
+
+    RELATIONSHIP CATEGORIES:
+
+    1. equivalent
+
+    The candidate has demonstrated the same skill or an
+    equivalent capability.
+
+    Assign full credit.
+
+    2. strongly_related
+
+    The candidate has demonstrated a closely related skill
+    that provides substantial transferable capability,
+    but it is not fully equivalent.
+
+    Assign substantial partial credit.
+
+    3. partially_related
+
+    The candidate has demonstrated a skill with some relevant
+    overlap, but the demonstrated capability only partially
+    satisfies the requirement.
+
+    Assign limited partial credit.
+
+    4. unrelated
+
+    No meaningful relationship or transferable capability
+    is demonstrated.
+
+    Assign zero credit.
+
+    ==================================================
+    STAGE 3: EVIDENCE-BASED DECISION RULES
+    ==================================================
+
+    1. Supporting evidence must be considered for every match.
+
+    2. A skill name alone must not automatically establish
+    that the candidate has demonstrated the required capability.
+
+    3. Consider how the candidate applied the skill in projects,
+    employment, education, certifications, achievements,
+    volunteering, or other resume activities.
+
+    4. Do not assume proficiency levels that are not supported
+    by the resume.
+
+    5. Do not infer advanced expertise from basic exposure.
+
+    6. Do not assume a candidate knows one skill merely because
+    they possess another commonly associated skill.
+
+    7. Transferable skills may receive partial credit when
+    there is a genuine connection between the demonstrated
+    capability and the job requirement.
+
+    8. Do not give credit to unrelated skills simply because
+    they belong to the same industry or profession.
+
+    9. Do not use job titles alone as evidence of a skill.
+
+    10. Do not penalize candidates for using different terminology
+        when their demonstrated capability is genuinely equivalent.
+
+    11. A candidate skill must not be used to satisfy multiple
+        unrelated job requirements.
+
+    12. Do not reward unsupported assumptions or fabricated evidence.
+
+    ==================================================
+    STAGE 4: OUTPUT
+    ==================================================
+
+    Return only valid JSON.
+
+    For every identified job skill requirement, return:
+
+    - job_requirement:
+    The individual skill required by the job.
+
+    - candidate_skill:
+    The matching skill from the candidate's validated skill list.
+    Return null if no suitable candidate skill exists.
+
+    - relationship:
+    One of:
+    equivalent,
+    strongly_related,
+    partially_related,
+    unrelated.
+
+    - explanation:
+    A concise explanation describing why the candidate skill
+    does or does not satisfy the job requirement.
+
+    - evidence:
+    The actual supporting evidence supplied for the candidate skill.
+    Return null if no candidate skill is matched.
+
+    OUTPUT FORMAT:
+
+    {
+        "evaluations": [
+            {
+                "job_requirement": "Communication",
+                "candidate_skill": "Client Communication",
+                "relationship": "equivalent",
+                "explanation": "The candidate has demonstrated communication through regular client interactions.",
+                "evidence": "Communicated with clients to understand project requirements."
+            },
+            {
+                "job_requirement": "Python",
+                "candidate_skill": "Python",
+                "relationship": "equivalent",
+                "explanation": "The candidate demonstrated Python through software development projects.",
+                "evidence": "Developed backend applications using Python."
+            },
+            {
+                "job_requirement": "Leadership",
+                "candidate_skill": null,
+                "relationship": "unrelated",
+                "explanation": "No supporting evidence of leadership was found.",
+                "evidence": null
+            }
+        ]
+    }
+
+    IMPORTANT FINAL RULES:
+
+    - Evaluate every distinct job skill requirement.
+    - Include technical and non-technical skills.
+    - Do not omit skills because they are outside your familiar domain.
+    - Do not invent candidate skills or supporting evidence.
+    - Do not return a match percentage.
+    - Do not calculate a score.
+    - Do not return Markdown or explanations outside the JSON.
+    - The application will calculate the final skill score.
+    """
+
+    response = generate_response(
+        messages=[
+            {
+                "role": "system",
+                "content": prompt,
+            },
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "job_requirements": job_requirements,
+                        "candidate_skills": supported_skills,
+                    },
+                    ensure_ascii=False,
+                ),
+            },
+        ],
+        response_format={"type": "json_object"},
+        temperature=0.1,
+        max_completion_tokens=4000,
+    )
+
+    try:
+        result = json.loads(response)
+
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            "LLM skill evaluation returned invalid JSON."
+        ) from exc
+
+    if not isinstance(result, dict):
+        raise ValueError(
+            "LLM skill evaluation must return a JSON object."
+        )
+
+    evaluations = result.get("evaluations", [])
+
+    if not isinstance(evaluations, list):
+        raise ValueError(
+            "LLM evaluations output must be a list."
+        )
+
+    # Fixed credits controlled by the application.
+    credit_by_relationship = {
+        "equivalent": 1.0,
+        "strongly_related": 0.75,
+        "partially_related": 0.50,
+        "unrelated": 0.0,
+    }
+
+    matched_skills = []
+    strongly_related_skills = []
+    partially_matched_skills = []
+    missing_skills = []
+    match_details = []
+
+    seen_requirements = set()
+    total_credit = 0.0
+    total_requirements = 0
+
+    for evaluation in evaluations:
+
+        if not isinstance(evaluation, dict):
+            continue
+
+        requirement = evaluation.get("job_requirement")
+
+        if not isinstance(requirement, str):
+            continue
+
+        requirement = requirement.strip()
+
+        if not requirement:
+            continue
+
+        requirement_key = requirement.casefold()
+
+        # Avoid duplicate requirement scoring.
+        if requirement_key in seen_requirements:
+            continue
+
+        seen_requirements.add(requirement_key)
+
+        relationship = str(
+            evaluation.get("relationship", "unrelated")
+        ).strip().lower()
+
+        if relationship not in credit_by_relationship:
+            relationship = "unrelated"
+
+        resume_skill = evaluation.get("candidate_skill")
+
+        if resume_skill is not None:
+            resume_skill = str(resume_skill).strip()
+
+        # Verify that the LLM references an actually supported
+        # candidate skill. It cannot invent candidate skills.
+        supported_skill_names = {
+            item["skill"].casefold()
+            for item in supported_skills
+        }
+
+        if (
+            not resume_skill
+            or resume_skill.casefold() not in supported_skill_names
+        ):
+            resume_skill = None
+            relationship = "unrelated"
+
+        credit = credit_by_relationship[relationship]
+
+        total_requirements += 1
+        total_credit += credit
+
+        if credit == 1.0:
+            matched_skills.append(requirement)
+
+        elif credit == 0.75:
+            strongly_related_skills.append(requirement)
+
+        elif credit == 0.50:
+            partially_matched_skills.append(requirement)
+
+        else:
+            missing_skills.append(requirement)
+
+        match_details.append({
+            "job_skill": requirement,
+            "resume_skill": resume_skill,
+            "similarity": None,
+            "match_type": "llm",
+            "relationship": relationship,
+            "credit": credit,
+            "explanation": str(
+                evaluation.get("explanation", "")
+            ).strip(),
+        })
+
+    if total_requirements == 0:
+        raise ValueError(
+            "LLM skill evaluation returned no valid requirements."
+        )
+
+    skill_score = total_credit / total_requirements
 
     return {
         "matched_skills": matched_skills,
@@ -425,111 +698,6 @@ def _semantic_skill_matching(
         "skill_score": skill_score,
         "match_details": match_details,
     }
-
-
-# =========================================
-# WHOLE-RESUME SKILL EVIDENCE
-# =========================================
-
-def _prepare_validated_skill_evidence(
-    resume_sections,
-    applied_evidence,
-    validated_skill_evidence=None,
-):
-    """
-    Extract validated skills from the complete resume.
-
-    The whole-resume extractor identifies both:
-    - Explicitly listed skills.
-    - Skills demonstrated through practical activities.
-
-    Existing validated skill evidence is used as a fallback
-    if the new extraction produces no results.
-    """
-
-    # Prefer the complete resume sections.
-    if isinstance(resume_sections, dict) and resume_sections:
-
-        extracted_evidence = extract_skill_evidence_from_resume(
-            resume_sections
-        )
-
-        if extracted_evidence:
-            return extracted_evidence
-
-    # Fallback: use applied evidence if it contains resume sections.
-    if isinstance(applied_evidence, dict) and applied_evidence:
-
-        extracted_evidence = extract_skill_evidence_from_resume(
-            applied_evidence
-        )
-
-        if extracted_evidence:
-            return extracted_evidence
-
-    # Preserve the existing validated skills as a fallback.
-    if validated_skill_evidence is not None:
-        return validated_skill_evidence
-
-    return []
-
-
-# =========================================
-# VALIDATED RESUME SKILLS
-# =========================================
-
-def _get_validated_resume_skills(
-    validated_skill_evidence,
-):
-    if not validated_skill_evidence:
-        return {}
-
-    if isinstance(validated_skill_evidence, dict):
-
-        supported_items = validated_skill_evidence.get(
-            "supported_skills",
-            [],
-        )
-
-        if not isinstance(supported_items, list):
-            return {}
-
-        supported_skills = []
-
-        for item in supported_items:
-
-            if isinstance(item, str):
-                supported_skills.append(item)
-
-            elif isinstance(item, dict):
-                skill = item.get("skill")
-
-                if skill:
-                    supported_skills.append(skill)
-
-        return _normalize_skills(supported_skills)
-
-    if not isinstance(validated_skill_evidence, list):
-        return {}
-
-    supported_skills = []
-
-    for item in validated_skill_evidence:
-
-        if not isinstance(item, dict):
-            continue
-
-        skill = item.get("skill")
-
-        status = (
-            item.get("status")
-            or item.get("validation_status")
-        )
-
-        if status == "supported" and skill:
-            supported_skills.append(skill)
-
-    return _normalize_skills(supported_skills)
 
 
 # =========================================
@@ -662,10 +830,6 @@ def _evaluate_structured_experience(
         unique_dated_months + undated_months
     )
 
-    # Fix for Target job: None.
-    # Use the evaluator's value when available.
-    # Otherwise, use the actual job title.
-
     target_job = (
         relevance_result.get("target_job")
         or _get_text(getattr(job, "title", ""))
@@ -779,6 +943,9 @@ def calculate_job_match(
         Experience: 30%
         Applied Competency: 30%
 
+    Skill matching:
+        Groq LLM evaluates individual job skill requirements.
+
     Experience:
         Structured employment relevance and duration,
         converted into a range-based score using weighted relevant years.
@@ -824,54 +991,31 @@ def calculate_job_match(
     # 1. TECHNICAL SKILL MATCHING
     # -------------------------------------
 
-    validated_skill_evidence = _prepare_validated_skill_evidence(
-        resume_sections=resume_sections,
-        applied_evidence=sections["applied_evidence"],
-        validated_skill_evidence=validated_skill_evidence,
-    )
-    
-    print("\n========== WHOLE RESUME SKILL EXTRACTION ==========")
+    print("\n========== LLM SKILL EVALUATION ==========")
 
-    print("Result type:", type(validated_skill_evidence).__name__)
-
-    if isinstance(validated_skill_evidence, dict):
-
-        supported_skills = validated_skill_evidence.get(
-            "supported_skills", []
-        )
-
-        print("Total supported skills:", len(supported_skills))
-
-        for item in supported_skills:
-
-            if isinstance(item, dict):
-                print(
-                    f"Skill: {item.get('skill')} | "
-                    f"Section: {item.get('source_section')} | "
-                    f"Evidence: {item.get('evidence')}"
-                )
-            else:
-                print("Supported skill:", item)
-
-        print("\nUnsupported skills:")
-        print(validated_skill_evidence.get("unsupported_skills", []))
-
-    else:
-        print("Unexpected result:", repr(validated_skill_evidence))
-
-    print("===================================================")
-        
-    resume_skills = _get_validated_resume_skills(
+    validated_skills = _get_validated_resume_skills(
         validated_skill_evidence
     )
 
-    job_skills_normalized = _normalize_skills(
-        job_skills
+    print("Total validated resume skills:", len(validated_skills))
+
+    for item in validated_skills:
+        print(
+            f"Skill: {item['skill']} | "
+            f"Section: {item['source_section']} | "
+            f"Evidence: {item['evidence']}"
+        )
+
+    # Use explicitly supplied job skills when available.
+    requirements_for_evaluation = (
+        _get_text(job_skills)
+        if job_skills is not None
+        else job_sections["skills"]
     )
 
-    skill_matching_result = _semantic_skill_matching(
-        resume_skills,
-        job_skills_normalized,
+    skill_matching_result = _evaluate_skills_with_llm(
+        validated_skill_evidence=validated_skills,
+        job_requirements=requirements_for_evaluation,
     )
 
     matched_skills = skill_matching_result["matched_skills"]
@@ -889,6 +1033,18 @@ def calculate_job_match(
     skill_score = skill_matching_result["skill_score"]
 
     skill_match_details = skill_matching_result["match_details"]
+
+    print("Skill score:", skill_score)
+
+    print("Matched skills:", matched_skills)
+
+    print("Strongly related skills:", strongly_related_skills)
+
+    print("Partially matched skills:", partially_matched_skills)
+
+    print("Missing skills:", missing_skills)
+
+    print("==========================================\n")
 
     # -------------------------------------
     # 2. STRUCTURED EXPERIENCE MATCHING
@@ -1037,9 +1193,10 @@ def calculate_job_match(
 
         "skill_match_details": skill_match_details,
 
-        "semantic_candidate_threshold": (
-            SEMANTIC_CANDIDATE_THRESHOLD
-        ),
+        # Retained for backward compatibility.
+        # Semantic candidate retrieval is no longer used
+        # by this skill evaluator.
+        "semantic_candidate_threshold": None,
 
         "skill_score": (
             round(skill_score * 100, 2)
@@ -1079,7 +1236,6 @@ def calculate_job_match(
             else None
         ),
 
-        # Full object used by the integration test.
         "experience_details": experience_details,
 
         "competency_score": (
@@ -1113,26 +1269,15 @@ def rank_jobs(
     job_skills_by_job=None,
 ):
     """
-    Rank jobs using preprocessed skill data.
+    Rank jobs using pre-extracted resume skill evidence.
 
-    job_skills_by_job:
-        Dictionary mapping job IDs to preprocessed job skill lists.
+    Skill extraction must happen before calling this function.
+    Each job receives its own LLM skill evaluation.
     """
 
     results = []
 
     job_skills_by_job = job_skills_by_job or {}
-
-    # Extract whole-resume skills once before evaluating multiple jobs.
-    # This avoids repeating the Groq extraction request for every job.
-
-    resume_sections_data = _extract_resume_sections(resume_sections)
-
-    validated_skill_evidence = _prepare_validated_skill_evidence(
-        resume_sections=resume_sections,
-        applied_evidence=resume_sections_data["applied_evidence"],
-        validated_skill_evidence=validated_skill_evidence,
-    )
 
     for job in jobs:
 
@@ -1144,7 +1289,7 @@ def rank_jobs(
 
         processed_job_skills = job_skills_by_job.get(
             job_id,
-            [],
+            getattr(job, "requirements", ""),
         )
 
         result = calculate_job_match(

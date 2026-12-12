@@ -341,7 +341,7 @@ def extract_skill_evidence_from_resume(
         response = generate_response(
             messages=messages,
             temperature=0,
-            max_completion_tokens=2048,
+            max_completion_tokens=6000,
         )
 
         data = _parse_json_response(response)
@@ -496,7 +496,7 @@ def extract_skills(text: str) -> List[str]:
         response = generate_response(
             messages=messages,
             temperature=0,
-            max_completion_tokens=2048,
+            max_completion_tokens=6000,
         )
 
         return _parse_skill_response(response)

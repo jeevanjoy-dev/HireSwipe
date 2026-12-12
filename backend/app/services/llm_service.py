@@ -11,7 +11,7 @@ load_dotenv()
 
 MODEL_NAME = os.getenv(
     "GROQ_MODEL",
-    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b",
 )
 
 
