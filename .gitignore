@@ -17,3 +17,9 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+
+uploads/
+uploads-from-container-backup/
+.env
+__pycache__/
+*.pyc
