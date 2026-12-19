@@ -1,10 +1,6 @@
 
 import os
-import smtplib
-import ssl
-
-from email.message import EmailMessage
-from email.utils import formataddr
+import resend
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -15,22 +11,23 @@ def send_otp_email(
     otp: str,
     purpose: str = "registration"
 ) -> None:
-    """Send registration, login, or company verification OTP."""
+    """Send OTP through Resend with demo email redirection."""
 
-    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
-    smtp_port = int(os.getenv("SMTP_PORT", "587"))
-    smtp_email = os.getenv("SMTP_EMAIL")
-    smtp_password = os.getenv("SMTP_PASSWORD")
+    api_key = os.getenv("RESEND_API_KEY")
+    sender_email = os.getenv("RESEND_FROM_EMAIL")
+    demo_recipient = os.getenv("DEMO_OTP_RECIPIENT")
 
-    print("SMTP DEBUG:", {
-    "host": bool(smtp_host),
-    "port": bool(smtp_port),
-    "email": bool(smtp_email),
-    "password": bool(smtp_password),
-    })
+    if not api_key or not sender_email:
+        raise RuntimeError("Resend credentials are not configured.")
 
-    if not smtp_email or not smtp_password:
-        raise RuntimeError("SMTP credentials are not configured.")
+    # Redirect only demo accounts to your personal Gmail.
+    actual_recipient = recipient_email
+
+    if recipient_email.lower().endswith("@example.com"):
+        if not demo_recipient:
+            raise RuntimeError("Demo OTP recipient is not configured.")
+
+        actual_recipient = demo_recipient
 
     email_templates = {
         "login": (
@@ -56,12 +53,7 @@ def send_otp_email(
         email_templates["registration"]
     )
 
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = formataddr(("HireSwipe Admin", smtp_email))
-    message["To"] = recipient_email
-
-    message.set_content(f"""
+    email_body = f"""
 Hello,
 
 {heading}
@@ -78,30 +70,19 @@ If you did not request this code, please ignore this email.
 
 Regards,
 HireSwipe Team
-""")
+"""
 
     try:
-        context = ssl.create_default_context()
+        resend.api_key = api_key
 
-        with smtplib.SMTP(
-            smtp_host,
-            smtp_port,
-            timeout=20
-        ) as server:
+        resend.Emails.send({
+            "from": f"HireSwipe Admin <{sender_email}>",
+            "to": [actual_recipient],
+            "subject": subject,
+            "text": email_body
+        })
 
-            server.ehlo()
-            server.starttls(context=context)
-            server.ehlo()
-
-            server.login(smtp_email, smtp_password)
-            server.send_message(message)
-
-    except smtplib.SMTPAuthenticationError:
-        raise RuntimeError(
-            "Gmail authentication failed. Check your App Password."
-        )
-
-    except (smtplib.SMTPException, OSError) as exc:
+    except Exception as exc:
         raise RuntimeError(
             f"Failed to send OTP email: {exc}"
         ) from exc
