@@ -22,6 +22,13 @@ def send_otp_email(
     smtp_email = os.getenv("SMTP_EMAIL")
     smtp_password = os.getenv("SMTP_PASSWORD")
 
+    print("SMTP DEBUG:", {
+    "host": bool(smtp_host),
+    "port": bool(smtp_port),
+    "email": bool(smtp_email),
+    "password": bool(smtp_password),
+    })
+
     if not smtp_email or not smtp_password:
         raise RuntimeError("SMTP credentials are not configured.")
 
