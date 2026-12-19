@@ -1,5 +1,6 @@
-export const API_BASE_URL = "http://127.0.0.1:8000";
-
+export const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+  
 // Represents an unsuccessful response from the HireSwipe API.
 export class ApiError extends Error {
     status: number;
