@@ -12,12 +12,17 @@ interface User {
     role: string;
 }
 
+interface CandidateProfile {
+    resume: string | null;
+}
+
 export default function CandidateDashboardPage() {
     const router = useRouter();
 
     const [user, setUser] = useState<User | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
+    const [checkingResume, setCheckingResume] = useState(false);
 
     useEffect(() => {
         async function loadDashboard() {
@@ -65,6 +70,31 @@ export default function CandidateDashboardPage() {
 
         loadDashboard();
     }, [router]);
+
+    async function handleAIMatcher() {
+        try {
+            setCheckingResume(true);
+
+            const profile = await apiRequest(
+                "/candidate/profile"
+            ) as CandidateProfile;
+
+            if (profile.resume) {
+                router.push("/job_matcher");
+            } else {
+                router.push("/profile");
+            }
+        } catch (err) {
+            console.error("Unable to check candidate resume:", err);
+            setError(
+                err instanceof Error
+                    ? err.message
+                    : "Unable to check your resume. Please try again."
+            );
+        } finally {
+            setCheckingResume(false);
+        }
+    }
 
     function handleLogout() {
         localStorage.removeItem("access_token");
@@ -125,23 +155,51 @@ export default function CandidateDashboardPage() {
                     </p>
                 </section>
 
-                {/* PROFILE SUMMARY */}
-                <section className="mb-10 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-                    <h3 className="text-xl font-semibold mb-4">
-                        My Account
-                    </h3>
+                {/* PROFILE SUMMARY + AI JOB MATCHER */}
+                <section className="mb-10 rounded-2xl border border-slate-800 bg-slate-900 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
 
-                    <p className="text-lg font-semibold">
-                        {user.name}
-                    </p>
+                    {/* ACCOUNT DETAILS */}
+                    <div>
+                        <h3 className="text-xl font-semibold mb-4">
+                            My Account
+                        </h3>
 
-                    <p className="mt-1 text-slate-400">
-                        {user.email}
-                    </p>
+                        <p className="text-lg font-semibold">
+                            {user.name}
+                        </p>
 
-                    <p className="mt-2 text-sm text-blue-400">
-                        Candidate
-                    </p>
+                        <p className="mt-1 text-slate-400">
+                            {user.email}
+                        </p>
+
+                        <p className="mt-2 text-sm text-blue-400">
+                            Candidate
+                        </p>
+                    </div>
+
+                    {/* AI JOB MATCHER SLIDE BUTTON */}
+                    <button
+                        onClick={handleAIMatcher}
+                        disabled={checkingResume}
+                        className="group flex items-center justify-between gap-5 rounded-xl border border-cyan-500/40 bg-slate-950 px-5 py-4 text-left transition hover:border-cyan-400 hover:bg-cyan-500/10 disabled:opacity-60"
+                    >
+                        <div>
+                            <p className="text-sm font-semibold text-cyan-400">
+                                AI Job Matcher
+                            </p>
+
+                            <p className="mt-1 text-xs text-slate-400">
+                                {checkingResume
+                                    ? "Checking your resume..."
+                                    : "Find jobs matched to your profile"}
+                            </p>
+                        </div>
+
+                        <span className="flex h-8 w-14 shrink-0 items-center rounded-full bg-slate-700 p-1 transition group-hover:bg-cyan-600">
+                            <span className="h-6 w-6 rounded-full bg-white shadow transition-transform group-hover:translate-x-6" />
+                        </span>
+                    </button>
+
                 </section>
 
                 {/* CANDIDATE MANAGEMENT */}
