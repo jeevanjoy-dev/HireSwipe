@@ -27,8 +27,7 @@ app.add_middleware(
     "http://127.0.0.1:3000",
     "https://hire-swipe-five.vercel.app",
     "https://hire-swipe-git-main-hire-swipe.vercel.app",
-    "https://hire-swipe-ofjg6dlbs-hire-swipe.vercel.app",
-
+    "hire-swipe-ixot3vyw1-hire-swipe.vercel.app",
     ],
     allow_credentials=True,
     allow_methods=["*"],
