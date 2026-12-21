@@ -39,5 +39,7 @@ COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 
 ENV NODE_ENV=production
+ENV HOSTNAME="0.0.0.0"
+
 EXPOSE 10000
 CMD ["sh", "-c", "PORT=${PORT:-10000} node server.js"]
