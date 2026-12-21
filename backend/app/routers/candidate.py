@@ -1,5 +1,6 @@
 
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
@@ -8,7 +9,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -64,6 +65,33 @@ def get_candidate_profile_or_404(
     return profile
 
 
+def get_resume_content_type(filename: str) -> str:
+    """Determine resume MIME type from its extension."""
+
+    extension = Path(filename).suffix.lower()
+
+    return {
+        ".pdf": "application/pdf",
+        ".docx": (
+            "application/vnd.openxmlformats-officedocument."
+            "wordprocessingml.document"
+        ),
+    }.get(extension, "application/octet-stream")
+
+
+def get_photo_content_type(storage_key: str) -> str:
+    """Determine photo MIME type from its extension."""
+
+    extension = Path(storage_key).suffix.lower()
+
+    return {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+    }.get(extension, "application/octet-stream")
+
+
 # --------------------------------------------------
 # CREATE CANDIDATE PROFILE
 # --------------------------------------------------
@@ -102,6 +130,7 @@ def create_candidate_profile(
         bio=profile_data.bio,
         resume=None,
         resume_filename=None,
+        resume_content_type=None,
         profile_photo=None,
     )
 
@@ -148,9 +177,6 @@ def update_candidate_profile(
     if profile_data.bio is not None:
         profile.bio = profile_data.bio
 
-    # Resume and profile photo are managed only through
-    # their dedicated upload/delete endpoints.
-
     db.commit()
     db.refresh(profile)
 
@@ -169,11 +195,11 @@ async def upload_candidate_resume(
 ):
     profile = get_candidate_profile_or_404(db, current_user)
 
-    # Preserve only the original filename, not any
-    # directory information supplied by the client.
     original_filename = Path(
         file.filename or "resume"
     ).name[:255]
+
+    content_type = get_resume_content_type(original_filename)
 
     new_file_key = await save_upload(
         upload=file,
@@ -187,6 +213,7 @@ async def upload_candidate_resume(
     try:
         profile.resume = new_file_key
         profile.resume_filename = original_filename
+        profile.resume_content_type = content_type
 
         db.commit()
         db.refresh(profile)
@@ -199,8 +226,6 @@ async def upload_candidate_resume(
     finally:
         await file.close()
 
-    # Delete the previous stored resume only after
-    # the database successfully saves the new resume.
     if old_file_key:
         delete_stored_file(old_file_key)
 
@@ -228,12 +253,21 @@ def download_candidate_resume(
             detail="No profile resume has been uploaded.",
         )
 
-    file_path = get_stored_file(profile.resume)
+    file_content = get_stored_file(profile.resume)
 
-    return FileResponse(
-        path=file_path,
-        filename=profile.resume_filename or file_path.name,
-        media_type="application/octet-stream",
+    filename = profile.resume_filename or "resume"
+
+    return Response(
+        content=file_content,
+        media_type=(
+            profile.resume_content_type
+            or "application/octet-stream"
+        ),
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename*=UTF-8''{quote(filename)}"
+            )
+        },
     )
 
 
@@ -258,6 +292,7 @@ def delete_candidate_resume(
 
     profile.resume = None
     profile.resume_filename = None
+    profile.resume_content_type = None
 
     db.commit()
 
@@ -284,7 +319,7 @@ async def upload_candidate_photo(
 
     new_file_key = await save_upload(
         upload=file,
-        category="profile_photos",
+        category="candidate_profile_photos",
         allowed_extensions=ALLOWED_PHOTO_EXTENSIONS,
         max_size=MAX_PHOTO_SIZE,
     )
@@ -331,23 +366,11 @@ def view_candidate_photo(
             detail="No profile photo has been uploaded.",
         )
 
-    file_path = get_stored_file(profile.profile_photo)
+    file_content = get_stored_file(profile.profile_photo)
 
-    extension = file_path.suffix.lower()
-
-    media_types = {
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".png": "image/png",
-        ".webp": "image/webp",
-    }
-
-    return FileResponse(
-        path=file_path,
-        media_type=media_types.get(
-            extension,
-            "application/octet-stream",
-        ),
+    return Response(
+        content=file_content,
+        media_type=get_photo_content_type(profile.profile_photo),
     )
 
 

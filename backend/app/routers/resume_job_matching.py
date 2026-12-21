@@ -1,6 +1,4 @@
 
-from pathlib import Path
-
 import httpx
 
 from fastapi import (
@@ -72,35 +70,22 @@ async def get_resume_job_recommendations(
             detail="Please upload your resume before requesting job recommendations.",
         )
 
-    # Retrieve the actual stored resume file.
-    try:
-        resume_file_path = get_stored_file(
-            candidate_profile.resume
-        )
+    # Retrieve resume bytes directly from Cloudflare R2.
+    resume_bytes = get_stored_file(
+        candidate_profile.resume
+    )
 
-    except FileNotFoundError:
+    if not resume_bytes:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Resume file not found. Please upload your resume again.",
+            detail="Resume file is empty. Please upload your resume again.",
         )
 
-    resume_path = Path(resume_file_path)
-
-    if not resume_path.is_file():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Stored resume file does not exist.",
-        )
-
-    # Read resume bytes.
-    try:
-        resume_bytes = resume_path.read_bytes()
-
-    except OSError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Unable to read the stored resume file.",
-        )
+    # Use the original filename for PDF/DOCX extraction.
+    filename = (
+        candidate_profile.resume_filename
+        or candidate_profile.resume.rsplit("/", 1)[-1]
+    )
 
     # Retrieve eligible jobs and exclude blocked recruiters.
     jobs = (
@@ -145,7 +130,7 @@ async def get_resume_job_recommendations(
     try:
         ai_result = await get_ai_recommendations(
             resume_bytes=resume_bytes,
-            filename=resume_path.name,
+            filename=filename,
             jobs=job_payload,
             top_k=top_k,
             min_similarity=min_similarity,

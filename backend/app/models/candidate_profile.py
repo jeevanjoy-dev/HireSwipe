@@ -30,17 +30,20 @@ class CandidateProfile(Base):
         Text, nullable=True
     )
 
-    # Main candidate profile resume storage path
+    # Resume metadata and Cloudflare R2 storage key
     resume: Mapped[str | None] = mapped_column(
         String(255), nullable=True
     )
 
-    # Original uploaded resume filename
     resume_filename: Mapped[str | None] = mapped_column(
         String(255), nullable=True
     )
 
-    # Candidate profile picture
+    resume_content_type: Mapped[str | None] = mapped_column(
+        String(100), nullable=True
+    )
+
+    # Candidate profile picture R2 storage key
     profile_photo: Mapped[str | None] = mapped_column(
         String(255), nullable=True
     )

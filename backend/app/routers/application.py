@@ -8,7 +8,9 @@ from fastapi import (
     File,
     Form,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
+from pathlib import PurePosixPath
+from urllib.parse import quote
 from sqlalchemy.orm import Session
 from typing import Literal
 
@@ -465,16 +467,22 @@ def download_application_resume(
             detail="No resume was submitted with this application.",
         )
 
-    # Retrieve the stored resume.
-    file_path = get_stored_file(application.resume)
+    # Retrieve resume bytes from Cloudflare R2.
+    resume_bytes = get_stored_file(application.resume)
 
-    # Identify the file format.
+    # Identify the file format from the R2 storage key.
+    filename = PurePosixPath(application.resume).name
+    extension = PurePosixPath(filename).suffix.lower()
+
     mime_types = {
         ".pdf": "application/pdf",
-        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".docx": (
+            "application/vnd.openxmlformats-officedocument."
+            "wordprocessingml.document"
+        ),
     }
 
-    media_type = mime_types.get(file_path.suffix.lower())
+    media_type = mime_types.get(extension)
 
     if media_type is None:
         raise HTTPException(
@@ -482,11 +490,13 @@ def download_application_resume(
             detail="Unsupported resume format.",
         )
 
-    return FileResponse(
-        path=file_path,
-        filename=file_path.name,
+    return Response(
+        content=resume_bytes,
         media_type=media_type,
         headers={
+            "Content-Disposition": (
+                f"attachment; filename*=UTF-8''{quote(filename)}"
+            ),
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
     )

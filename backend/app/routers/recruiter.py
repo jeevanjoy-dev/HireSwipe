@@ -15,8 +15,8 @@ from app.schemas.recruiter import (
 )
 
 from fastapi import UploadFile, File
-from fastapi.responses import FileResponse
-
+from fastapi.responses import Response
+from pathlib import PurePosixPath
 from app.services.file_storage import (
     save_upload,
     get_stored_file,
@@ -286,6 +286,10 @@ async def upload_recruiter_photo(
 # GET RECRUITER PROFILE PHOTO
 # --------------------------------------------------
 
+# --------------------------------------------------
+# GET RECRUITER PROFILE PHOTO
+# --------------------------------------------------
+
 @router.get("/profile/photo")
 def get_recruiter_photo(
     db: Session = Depends(get_db),
@@ -309,10 +313,23 @@ def get_recruiter_photo(
             detail="Recruiter photo not found.",
         )
 
-    return FileResponse(
-        get_stored_file(profile.profile_photo)
-    )
+    photo_bytes = get_stored_file(profile.profile_photo)
 
+    extension = PurePosixPath(profile.profile_photo).suffix.lower()
+
+    mime_types = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+    }
+
+    media_type = mime_types.get(extension, "application/octet-stream")
+
+    return Response(
+        content=photo_bytes,
+        media_type=media_type,
+    )
 
 # --------------------------------------------------
 # DELETE RECRUITER PROFILE PHOTO

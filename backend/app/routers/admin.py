@@ -1,10 +1,11 @@
 
 import mimetypes
 from datetime import datetime
+from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, status, Body
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy import or_
 
@@ -631,18 +632,21 @@ def view_company_document(
             detail="Company document not found."
         )
 
-    file_path = get_stored_file(storage_key)
+    file_bytes = get_stored_file(storage_key)
+
+    filename = PurePosixPath(storage_key).name
 
     media_type = (
-        mimetypes.guess_type(file_path.name)[0]
+        mimetypes.guess_type(filename)[0]
         or "application/octet-stream"
     )
 
-    return FileResponse(
-        path=file_path,
+    return Response(
+        content=file_bytes,
         media_type=media_type,
-        filename=file_path.name,
-        content_disposition_type="inline"
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"'
+        }
     )
 
 
@@ -951,7 +955,6 @@ def get_all_recruiters(
 # --------------------------------------------------
 # VIEW RECRUITER DETAILS
 # --------------------------------------------------
-
 
 @router.get("/recruiters/{recruiter_id}")
 def get_recruiter_details(
@@ -1296,7 +1299,6 @@ def get_all_jobs(
 # VIEW JOB DETAILS
 # --------------------------------------------------
 
-
 @router.get("/jobs/{job_id}")
 def get_job_details(
     job_id: int,
@@ -1406,7 +1408,6 @@ def get_job_details(
 # --------------------------------------------------
 # ACTIVATE OR DEACTIVATE JOB
 # --------------------------------------------------
-
 
 @router.put("/jobs/{job_id}/status")
 def update_job_status(
@@ -2000,20 +2001,22 @@ def view_application_resume(
             detail="No resume was submitted with this application.",
         )
 
-    file_path = get_stored_file(application.resume)
+    file_bytes = get_stored_file(application.resume)
+
+    filename = PurePosixPath(application.resume).name
 
     media_type = (
-        mimetypes.guess_type(file_path.name)[0]
+        mimetypes.guess_type(filename)[0]
         or "application/octet-stream"
     )
 
-    return FileResponse(
-        path=file_path,
+    return Response(
+        content=file_bytes,
         media_type=media_type,
-        filename=file_path.name,
-        content_disposition_type="inline",
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"'
+        }
     )
-
 
 
 # --------------------------------------------------

@@ -12,7 +12,8 @@ from fastapi import (
     UploadFile,
     File,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
+from pathlib import PurePosixPath
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -1370,10 +1371,7 @@ def get_company_verification_document(
             detail="Document number must be 1 or 2.",
         )
 
-    company = ensure_company_admin(
-        current_user,
-        db,
-    )
+    company = ensure_company_admin(current_user, db)
 
     latest_request = preserve_legacy_verification_documents(
         company,
@@ -1388,8 +1386,6 @@ def get_company_verification_document(
             f"document_{document_number}",
         )
 
-    # If the latest request does not contain this document,
-    # fall back to the company's current approved document.
     if not storage_key:
         storage_key = getattr(
             company,
@@ -1399,25 +1395,25 @@ def get_company_verification_document(
     if not storage_key:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=(
-                f"Company verification document "
-                f"{document_number} not found."
-            ),
+            detail=f"Company verification document {document_number} not found.",
         )
 
     db.commit()
 
-    file_path = get_stored_file(storage_key)
+    file_bytes = get_stored_file(storage_key)
+    filename = PurePosixPath(storage_key).name
 
     media_type = (
-        mimetypes.guess_type(file_path.name)[0]
+        mimetypes.guess_type(filename)[0]
         or "application/octet-stream"
     )
 
-    return FileResponse(
-        path=file_path,
+    return Response(
+        content=file_bytes,
         media_type=media_type,
-        filename=file_path.name,
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+        },
     )
 
 
@@ -1516,10 +1512,26 @@ def get_company_admin_photo(
             detail="Company admin profile photo not found.",
         )
 
-    file_path = get_stored_file(company.admin_profile_photo)
+    photo_bytes = get_stored_file(company.admin_profile_photo)
 
-    return FileResponse(file_path)
+    extension = PurePosixPath(
+        company.admin_profile_photo
+    ).suffix.lower()
 
+    mime_types = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+    }
+
+    return Response(
+        content=photo_bytes,
+        media_type=mime_types.get(
+            extension,
+            "application/octet-stream",
+        ),
+    )
 
 # --------------------------------------------------
 # DELETE COMPANY ADMIN PROFILE PHOTO
@@ -1648,19 +1660,24 @@ def get_company_logo(
             detail="Company logo not found.",
         )
 
-    file_path = get_stored_file(company.logo)
+    logo_bytes = get_stored_file(company.logo)
 
-    media_type = (
-        mimetypes.guess_type(file_path.name)[0]
-        or "application/octet-stream"
+    extension = PurePosixPath(company.logo).suffix.lower()
+
+    mime_types = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+    }
+
+    return Response(
+        content=logo_bytes,
+        media_type=mime_types.get(
+            extension,
+            "application/octet-stream",
+        ),
     )
-
-    return FileResponse(
-        path=file_path,
-        media_type=media_type,
-        filename=file_path.name,
-    )
-
 
 # --------------------------------------------------
 # DELETE COMPANY LOGO
