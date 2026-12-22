@@ -2,6 +2,8 @@
 import numpy as np
 
 from app.services.embedding_service import get_sentence_model
+from app.utils.memory_monitor import log_memory_usage
+
 
 def prepare_job_text(job: dict) -> str:
     """Combine job fields into searchable text."""
@@ -12,18 +14,13 @@ def prepare_job_text(job: dict) -> str:
         f"Requirements: {job.get('requirements', '')}"
     )
 
+
 def retrieve_jobs(
     jobs: list[dict],
     query: str,
     top_k: int = 5,
     min_similarity: float = 0.50,
 ) -> list[dict]:
-    """
-    Retrieve relevant jobs using semantic similarity.
-
-    Jobs are supplied by the main backend.
-    No database connection is required.
-    """
 
     if not query or not query.strip():
         raise ValueError("Search query cannot be empty.")
@@ -39,16 +36,20 @@ def retrieve_jobs(
     if not jobs:
         return []
 
+    log_memory_usage("Before job retrieval")
+
     model = get_sentence_model()
 
-    # Generate candidate resume query embedding.
+    log_memory_usage("After model retrieval")
+
     query_embedding = model.encode(
         query.strip(),
         convert_to_numpy=True,
         normalize_embeddings=True,
     )
 
-    # Generate embeddings for supplied jobs.
+    log_memory_usage("After query embedding")
+
     job_texts = [
         prepare_job_text(job)
         for job in jobs
@@ -60,13 +61,13 @@ def retrieve_jobs(
         normalize_embeddings=True,
     )
 
-    # Calculate cosine similarity.
+    log_memory_usage("After job embeddings")
+
     similarities = np.dot(
         job_embeddings,
         query_embedding,
     )
 
-    # Sort jobs by similarity.
     ranked_indices = np.argsort(similarities)[::-1]
 
     results = []
@@ -87,5 +88,7 @@ def retrieve_jobs(
 
         if len(results) >= top_k:
             break
+
+    log_memory_usage("After job retrieval")
 
     return results
