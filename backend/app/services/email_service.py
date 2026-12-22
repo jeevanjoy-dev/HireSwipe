@@ -1,4 +1,3 @@
-
 import os
 import resend
 from dotenv import load_dotenv
@@ -20,14 +19,11 @@ def send_otp_email(
     if not api_key or not sender_email:
         raise RuntimeError("Resend credentials are not configured.")
 
-    # Redirect only demo accounts to your personal Gmail.
-    actual_recipient = recipient_email
+    if not demo_recipient:
+        raise RuntimeError("Demo OTP recipient is not configured.")
 
-    if recipient_email.lower().endswith("@example.com"):
-        if not demo_recipient:
-            raise RuntimeError("Demo OTP recipient is not configured.")
-
-        actual_recipient = demo_recipient
+    # Redirect all OTP emails to the demo Gmail address.
+    actual_recipient = demo_recipient
 
     email_templates = {
         "login": (
